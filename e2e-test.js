@@ -1,7 +1,7 @@
-// End-to-end test: TV + 4 phones in headless Chromium. Needs a local PeerJS server on :9000 and this folder served on :8080.
-// Usage: node e2e-test.js <screenshot-dir>
+// End-to-end test: TV + 4 phones in headless Chromium (fake AI response). Needs a local PeerJS server on 127.0.0.1:9000
+// (npx peerjs --port 9000) and this folder served on :8081. Usage: node e2e-test.js <screenshot-dir>
 const { chromium } = require('playwright');
-const BASE = 'http://127.0.0.1:8080/?peer=127.0.0.1:9000';
+const BASE = 'http://127.0.0.1:8081/?peer=127.0.0.1:9000';
 const OUT = process.argv[2];
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 (async () => {
@@ -10,10 +10,20 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const tvCtx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
   const tv = await tvCtx.newPage();
   tv.on('pageerror', e => errors.push('TV: ' + e.message));
+  tv.on('console', m => { if (m.type() === 'error') errors.push('TVconsole: ' + m.text()); });
+  // fake Claude API response for the AI generator
+  await tvCtx.route('https://api.anthropic.com/**', async (route) => {
+    const body = JSON.parse(route.request().postData());
+    console.log('AI request model', body.model, 'fallbacks', body.fallbacks, 'effort', body.output_config?.effort, 'format', body.output_config?.format?.type, 'beta', route.request().headers()['anthropic-beta']);
+    const questions = [
+      { q: 'Which Lagos landmark is a giant bridge on the lagoon?', correct: 'Third Mainland Bridge', wrong: ['Eko Atlantic', 'Tafawa Balewa Square', 'National Theatre'], fact: 'About 11.8 km long.' },
+      { q: 'What is the capital of Lagos State?', correct: 'Ikeja', wrong: ['Lekki', 'Victoria Island', 'Badagry'], fact: '' },
+    ];
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: body.model, stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 10 }, content: [{ type: 'text', text: JSON.stringify({ questions }) }] }) });
+  });
   await tv.goto(BASE); await tv.click('#host');
   await tv.waitForFunction(() => document.body.innerText.includes('online'), null, { timeout: 15000 });
   const code = await tv.evaluate(() => window.__host.code);
-  console.log('room', code);
   const names = [['Mummy', false], ['Daddy', false], ['Ada', false], ['Uncle Tunde', true]];
   const phones = [];
   for (const [name, qm] of names) {
@@ -24,81 +34,74 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     await p.click('#go'); phones.push(p);
   }
   await tv.waitForFunction(() => Object.values(window.__host.players).filter(p => p.online).length === 4, null, { timeout: 20000 });
-  console.log('all joined');
-  await tv.click('#btnTeams'); await sleep(300);
-  await tv.screenshot({ path: OUT + '/1-lobby.png' });
-  await phones[0].screenshot({ path: OUT + '/1-phone-lobby.png' });
-  await phones[3].screenshot({ path: OUT + '/1-phone-qm.png' });
-  const H = () => tv.evaluate(() => JSON.parse(JSON.stringify({ phase: __host.phase, idx: __host.round?.idx, item: __host.round?.items[__host.round.idx], scores: Object.values(__host.players).map(p => [p.name, p.score, p.team]) })));
+  console.log('joined');
 
-  // ---- QUIZ round: 3 questions
-  await tv.click('#btnStart'); await tv.click('#count-5'); await tv.click('#btnGo');
-  for (let q = 0; q < 5; q++) {
-    await tv.waitForFunction(() => __host.phase === 'question');
-    const st = await H();
-    await phones[0].waitForSelector('[data-ans]');
-    if (q === 0) { await tv.screenshot({ path: OUT + '/2-quiz-q.png' }); await phones[0].screenshot({ path: OUT + '/2-phone-quiz.png' }); }
-    await phones[0].click(`[data-ans="${st.item.answer}"]`);           // Mummy always right
-    await phones[1].click(`[data-ans="${(st.item.answer + 1) % 4}"]`); // Daddy always wrong
-    if (q % 2 === 0) await phones[2].click(`[data-ans="${st.item.answer}"]`); // Ada sometimes
-    await tv.waitForFunction(() => __host.phase === 'reveal', null, { timeout: 25000 });
-    if (q === 0) { await sleep(300); await tv.screenshot({ path: OUT + '/3-quiz-reveal.png' }); await phones[0].screenshot({ path: OUT + '/3-phone-result.png' }); }
-    // quizmaster presses Next from phone
-    await phones[3].click('[data-ctl="next"]');
-  }
-  await tv.waitForFunction(() => __host.phase === 'final');
-  console.log('after quiz', (await H()).scores);
-  await sleep(300); await tv.screenshot({ path: OUT + '/4-final.png' });
+  // ---- Questions page: import spreadsheet rows
+  await tv.click('#btnQs');
+  await tv.click('[data-act="q-example"][data-val="sheet"]');
+  await tv.click('[data-act="q-import"]');
+  console.log('import msg:', await tv.locator('.fact').innerText());
+  await tv.screenshot({ path: OUT + '/1-questions-add.png' });
+  // AI tab
+  await tv.click('#qtab-ai');
+  await tv.fill('input[data-qs="aiKey"]', 'sk-ant-test-key');
+  await tv.fill('input[data-qs="ai.topic"]', 'Lagos');
+  await tv.click('[data-act="q-gen"]');
+  await tv.waitForSelector('.ai-item', { timeout: 20000 });
+  await tv.screenshot({ path: OUT + '/2-questions-ai.png' });
+  await tv.click('[data-act="q-addai"]');
+  console.log('ai msg:', await tv.locator('.fact').innerText());
+  await tv.click('#qtab-mine'); await tv.screenshot({ path: OUT + '/3-questions-mine.png' });
+  await tv.click('[data-act="q-back"]');
 
-  // ---- SPELLING round via TV setup
-  await tv.click('#btnAgain'); await tv.click('#gt-spell'); await tv.click('#count-5'); await tv.click('#level-easy'); await tv.click('#btnGo');
-  for (let q = 0; q < 5; q++) {
-    await tv.waitForFunction(() => __host.phase === 'question');
-    const st = await H();
-    await phones[0].waitForSelector('#txt');
-    if (q === 0) { await tv.screenshot({ path: OUT + '/5-spell.png' }); await phones[3].screenshot({ path: OUT + '/5-phone-qm-spell.png' }); }
-    await phones[0].fill('#txt', st.item.word.toUpperCase()); await phones[0].click('#sub');
-    await phones[1].fill('#txt', st.item.word + 'x'); await phones[1].click('#sub');
-    if (q === 1) { // simulate Ada's phone reloading mid-question
-      await phones[2].reload(); await phones[2].waitForSelector('#txt', { timeout: 15000 }); console.log('Ada reconnected after reload');
-    }
-    await phones[2].fill('#txt', st.item.word); await phones[2].click('#sub');
-    await tv.waitForFunction(() => __host.phase === 'reveal', null, { timeout: 30000 });
-    if (q === 0) { await sleep(300); await tv.screenshot({ path: OUT + '/6-spell-reveal.png' }); }
-    await tv.keyboard.press('n');
-  }
-  await tv.waitForFunction(() => __host.phase === 'final');
-  console.log('after spell', (await H()).scores);
-
-  // ---- GUESS round started from quizmaster phone quick-start, 3 questions then end
-  await phones[3].click('[data-ctl="quick"][data-type="guess"]');
+  // ---- setup: order scoring, only custom topics
+  await tv.click('#preset-order');
+  await tv.click('#topic-all'); // deselect all
+  await tv.click('#topic-custom-ourfamily'); await tv.click('#topic-custom-lagos');
+  await tv.click('#count-5');
+  await tv.screenshot({ path: OUT + '/4-setup-rules.png' });
+  await tv.click('#btnGo');
   for (let q = 0; q < 3; q++) {
     await tv.waitForFunction(() => __host.phase === 'question');
-    const st = await H();
-    await phones[0].waitForSelector('#txt');
-    await phones[1].fill('#txt', 'wrong guess'); await phones[1].click('#sub');
-    await sleep(400);
-    if (q === 0) { await sleep(10000); await tv.screenshot({ path: OUT + '/7-guess.png' }); await phones[1].screenshot({ path: OUT + '/7-phone-guess.png' }); }
-    // Mummy guesses with a typo + lower case
-    const typo = st.item.answer.length >= 6 ? st.item.answer.toLowerCase().slice(0, -1) + 'x' : st.item.answer.toLowerCase();
-    await phones[0].fill('#txt', typo); await phones[0].click('#sub');
-    await sleep(500);
-    const a = await tv.evaluate(() => __host.round.answers[Object.values(__host.players).find(p => p.name === 'Mummy').pid]);
-    console.log('guess', JSON.stringify(st.item.answer), 'typed', JSON.stringify(typo), '->', a.correct);
-    await phones[3].click('[data-ctl="next"]'); // reveal early
-    await tv.waitForFunction(() => __host.phase === 'reveal');
-    if (q === 0) { await sleep(300); await tv.screenshot({ path: OUT + '/8-guess-reveal.png' }); }
-    if (q < 2) await phones[3].click('[data-ctl="next"]');
+    const st = await tv.evaluate(() => JSON.parse(JSON.stringify(__host.round.items[__host.round.idx])));
+    await phones[0].waitForSelector('[data-ans]');
+    await phones[0].click(`[data-ans="${st.answer}"]`); await sleep(150);
+    await phones[2].click(`[data-ans="${st.answer}"]`); await sleep(150);
+    await phones[1].click(`[data-ans="${(st.answer + 1) % st.options.length}"]`);
+    await tv.waitForFunction(() => __host.phase === 'reveal', null, { timeout: 25000 });
+    const d = await tv.evaluate(() => Object.values(__host.players).map(p => [p.name, __host.round.deltas[p.pid], __host.round.places[p.pid]]));
+    console.log('Q', q, st.q.slice(0, 40), JSON.stringify(d));
+    if (q === 0) { await sleep(300); await tv.screenshot({ path: OUT + '/5-reveal-order.png' }); await phones[2].screenshot({ path: OUT + '/5-phone-2nd.png' }); }
+    await phones[3].click('[data-ctl="next"]');
   }
-  await phones[3].click('[data-ctl="end"]');
+  await phones[3].evaluate(() => { window.__mut = 0; new MutationObserver(() => window.__mut++).observe(document.getElementById('app'), { childList: true }); });
+  await sleep(3000);
+  console.log('QM repaints in 3s:', await phones[3].evaluate(() => window.__mut), 'phase', await tv.evaluate(() => __host.phase));
+  await phones[3].screenshot({ path: OUT + '/qm.png' });
   await tv.waitForFunction(() => __host.phase === 'final');
-  await sleep(400); await tv.screenshot({ path: OUT + '/9-final.png' }); await phones[0].screenshot({ path: OUT + '/9-phone-final.png' });
-  console.log('final', (await H()).scores);
+  await sleep(300); await tv.screenshot({ path: OUT + '/4b-final.png' });
 
-  // ---- TV refresh: resume room, phones reconnect
-  await tv.reload(); await tv.click('#resume');
-  await tv.waitForFunction(() => Object.values(window.__host.players).filter(p => p.online).length === 4, null, { timeout: 40000 });
-  console.log('TV resumed, all 4 phones reconnected, code', await tv.evaluate(() => __host.code));
-  console.log('errors', errors);
+  // ---- spelling with on-screen keyboard
+  await tv.click('#btnAgain'); await tv.click('#gt-spell'); await tv.click('#count-5'); await tv.click('#btnGo');
+  await tv.waitForFunction(() => __host.phase === 'question');
+  const w = await tv.evaluate(() => __host.round.items[__host.round.idx].word);
+  await phones[0].waitForSelector('.kb');
+  for (const ch of w.toUpperCase()) await phones[0].click(`[data-k="${ch}"]`);
+  await phones[0].screenshot({ path: OUT + '/6-phone-keyboard.png' });
+  await phones[0].click('#kbSub');
+  await sleep(500);
+  const ans = await tv.evaluate(() => { const p = Object.values(__host.players).find(p => p.name === 'Mummy'); return __host.round.answers[p.pid]; });
+  console.log('spelled', w, '->', JSON.stringify(ans));
+  // native keyboard toggle
+  await phones[2].click('[data-kb="native"]'); await phones[2].waitForSelector('#txt');
+  console.log('native kb attrs', await phones[2].evaluate(() => { const i = document.getElementById('txt'); return [i.getAttribute('autocorrect'), i.getAttribute('autocapitalize'), i.spellcheck]; }));
+  await phones[3].click('[data-ctl="next"]');
+  await tv.waitForFunction(() => __host.phase === 'reveal');
+  await tv.screenshot({ path: OUT + '/7-spell-reveal.png' });
+
+  // ---- audio engine sanity: run each sfx & music mode without errors
+  const audioOk = await tv.evaluate(async () => { for (const m of ['lobby', 'think', 'party', 'silent', 'off']) { Sound.music(m); await new Promise(r => setTimeout(r, 300)); } for (const n of ['join','tap','correct','wrong','tick','timeup','go','fanfare','streak']) Sound.sfx(n, 3); return true; });
+  console.log('audio ok', audioOk);
+  console.log('errors', JSON.stringify(errors));
   await browser.close();
 })().catch(e => { console.error('FAIL', e); process.exit(1); });
