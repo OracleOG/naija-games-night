@@ -16,6 +16,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
+html { background: #06281d; }
 body {
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color: var(--white);
@@ -202,3 +203,43 @@ hr.sep { border: 0; border-top: 1px solid rgba(255,255,255,.15); margin: .4em 0;
 .kb-submit { flex: 3 1 0; padding: .85rem 0; }
 .hint a { color: var(--gold); }
 @media (max-width: 800px) { .ai-grid { grid-template-columns: 1fr; } }
+
+/* ---- v3: connection, pause, auto-advance, remote navigation */
+button, .opt, label.songbtn { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.sig { display: inline-block; font-size: .7em; padding: .05em .45em; border-radius: 99px; margin-left: .3em; font-weight: 700; vertical-align: middle; }
+.sig.good { background: rgba(60,220,130,.25); color: #7dffb1; }
+.sig.ok { background: rgba(255,200,60,.25); color: #ffd76a; }
+.sig.bad { background: rgba(255,80,80,.28); color: #ff9a9a; }
+.reconnect-bar { width: 100%; text-align: center; background: #b23a3a; color: #fff; padding: .35em; border-radius: 8px; margin-top: .4em; font-weight: 700; animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .6; } }
+.paused-banner { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); background: rgba(10,15,30,.92); border: 3px solid #ffd76a; color: #ffd76a; font-size: 2.6vw; font-weight: 800; padding: .6em 1.2em; border-radius: 18px; z-index: 50; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+.autocount { color: #ffd76a; font-weight: 700; }
+#prPrompt { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .85em; opacity: .9; }
+:focus-visible { outline: 4px solid #ffd76a; outline-offset: 3px; }
+
+/* ---- 📝 paper players (no phone) & scores page */
+.add-paper { margin-top: .6em; padding: .5em .7em; border: 2px dashed rgba(255,255,255,.25); border-radius: 12px; }
+.add-paper input { width: 12em; }
+.mark-panel { background: rgba(255,255,255,.06); border-radius: 14px; padding: .7em .9em; }
+.mark-grid { display: flex; flex-wrap: wrap; gap: .5em; }
+button.mark { font-size: 1.1em; padding: .55em .9em; border: 3px solid rgba(255,255,255,.2); background: rgba(255,255,255,.08); display: inline-flex; gap: .4em; align-items: center; }
+button.mark.yes { background: #1f8f4e; border-color: #7dffb1; }
+button.mark.no { background: #8f1f2e; border-color: #ff9aa8; }
+button.mark.teamA { box-shadow: inset 6px 0 0 var(--teamA); }
+button.mark.teamB { box-shadow: inset 6px 0 0 var(--teamB); }
+.sc-wrap { overflow: auto; max-height: 58vh; }
+.sc-table { border-collapse: collapse; width: 100%; font-size: 1.05em; }
+.sc-table th, .sc-table td { padding: .35em .6em; border-bottom: 1px solid rgba(255,255,255,.12); text-align: left; white-space: nowrap; }
+.sc-table th { position: sticky; top: 0; background: #1b2140; font-size: .85em; }
+.sc-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.sc-table td.total { font-weight: 800; color: #ffd76a; font-size: 1.15em; }
+.sc-table input.num { width: 5.5em; margin: 0 .3em; }
+button.sm { padding: .25em .5em; font-size: .8em; }
+.players-card { min-height: 0; overflow: auto; }
+.players-card .footer-bar { flex-wrap: wrap; }
+.footer-bar button { white-space: nowrap; }
+.add-paper { flex-wrap: nowrap; font-size: .85em; gap: .6em; }
+.add-paper input { width: 10em; padding: .4em .6em; }
+.add-paper button { padding: .45em .8em; white-space: nowrap; }
+.add-paper .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.lobby .qr { width: min(24vw, 44vh); }

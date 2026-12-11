@@ -226,5 +226,58 @@ House style:
     const g = guessItems(); return { examples: sample(g, 3).map(({ answer, accept, category, clues }) => ({ answer, accept, category, clues })), avoid: g.map((x) => x.answer) };
   }
 
-  window.Bank = { loadCustom, topics, spellWords, guessItems, parseAny, addItems, removeItem, clearCustom, exportJson, clean, loadSeen, markSeen, resetSeen, aiCfg, saveAiCfg, MODELS, generate, promptContext, norm };
+  // ---------- Copy-paste prompts for ANY AI chat (ChatGPT, Claude, Gemini, Meta AI…)
+  // [SQUARE BRACKETS] are placeholders: fill them in the form, or edit them in the text before copying.
+  const FORMATS = {
+    quiz: `[\n  {"topic": "[TOPIC]", "q": "The question?", "correct": "Right answer", "wrong": ["Wrong 1", "Wrong 2", "Wrong 3"], "fact": "One short fun fact, or empty"}\n]`,
+    spell: `[\n  {"word": "necessary", "level": "medium", "meaning": "Needed; essential.", "sentence": "Is all this noise necessary?"}\n]`,
+    guess: `[\n  {"answer": "Chinua Achebe", "accept": ["achebe"], "category": "[TOPIC]", "clues": ["Hardest clue first", "A medium clue", "An easy clue", "Almost gives it away"]}\n]`,
+  };
+  const TASK = {
+    quiz: "Write [NUMBER] multiple-choice quiz questions about: [TOPIC].",
+    spell: "Write [NUMBER] spelling-bee words for: [TOPIC].",
+    guess: "Write [NUMBER] \"Guess the Name\" puzzles in the category: [TOPIC]. Each has 3 or 4 clues, from hardest to easiest, that never contain the answer.",
+  };
+  const TYPE_RULES = {
+    quiz: "- Each question has exactly 1 correct answer and 3 wrong answers of the same kind (all states, all years, all singers…), clearly wrong to someone who knows.\n- Questions under 120 characters, answers under 40. No \"all of the above\", no trick questions.",
+    spell: "- Single English words (British spelling) that are tricky but fair; give a simple meaning (without the word) and a sentence that uses it, ideally with a Nigerian family flavour.\n- level is \"easy\", \"medium\" or \"hard\".",
+    guess: "- Answers can be people, places, foods, Bible characters, songs, films… whatever fits the category.\n- \"accept\" lists other spellings, nicknames or short forms people might type.",
+  };
+  function buildPrompt(type, f = {}, avoid = []) {
+    const fill = (v, ph) => (String(v || "").trim() || ph);
+    const topic = fill(f.topic, type === "spell" ? "[TOPIC, e.g. words from the Bible / everyday words for teens]" : "[TOPIC, e.g. Nollywood classics / Book of Acts / Lagos / 1990s Naija music]");
+    return [
+      `You are writing questions for "Naija Games Night", a family game shown on a TV for a Nigerian family. Players: ${fill(f.audience, "[WHO IS PLAYING, e.g. kids aged 10+, teens, parents and grandparents in a Christian home]")}.`,
+      "",
+      TASK[type].replace("[NUMBER]", fill(f.count, "[NUMBER, e.g. 15]")).replace("[TOPIC]", topic),
+      `Difficulty: ${fill(f.difficulty === "mixed" ? "mixed: mostly medium, a few easy and a few hard" : f.difficulty, "[DIFFICULTY: easy / medium / hard / mixed]")}.`,
+      f.extra && f.extra.trim() ? `Extra wishes: ${f.extra.trim()}` : "Extra wishes: [ANYTHING SPECIFIC, or delete this line]",
+      "",
+      "Rules:",
+      "- Every fact must be correct. Only include items you are highly confident about; skip anything disputed, ambiguous or likely to have changed recently.",
+      "- Variety and no bias: spread across different eras, regions and ethnic groups of Nigeria, men and women, young and old, and different kinds of question. Don't cluster around one sub-topic or only the most famous examples, and avoid the obvious questions everyone has heard.",
+      "- Nigerian context first, but general and world knowledge is welcome. Respectful of every group and faith; Bible quotes use KJV wording.",
+      TYPE_RULES[type],
+      "",
+      "Reply with ONLY a JSON array, no other text and no explanations, in exactly this format:",
+      FORMATS[type].replaceAll("[TOPIC]", String(f.topic || "").trim() || "[TOPIC]"),
+      avoid.length ? `\nWe already have these, so do NOT repeat them or ask the same thing in other words:\n${avoid.map((a) => "- " + a).join("\n")}` : "",
+    ].join("\n").trim();
+  }
+  // Pull the JSON out of an AI reply even if it added ```json fences or chatter around it.
+  function parseReply(text, defaults = {}) {
+    let t = String(text || "").trim();
+    const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i); if (fence) t = fence[1].trim();
+    const start = t.search(/[\[{]/); if (start < 0) throw new Error("Couldn't find any JSON in that reply.");
+    const open = t[start], close = open === "[" ? "]" : "}", end = t.lastIndexOf(close);
+    if (end <= start) throw new Error("The reply looks cut off. Ask the AI to finish, or ask for fewer questions.");
+    let data;
+    try { data = JSON.parse(t.slice(start, end + 1)); }
+    catch (e) { data = JSON.parse(t.slice(start, end + 1).replace(/[“”]/g, '"').replace(/,\s*([\]}])/g, "$1")); } // fix smart quotes & trailing commas
+    const items = parseAny(JSON.stringify(data));
+    return items.map((x) => ({ type: defaults.type, ...x, ...(defaults.type === "quiz" && !x.topic ? { topic: defaults.topic } : {}), ...(defaults.type === "guess" && !x.category ? { category: defaults.topic } : {}) }));
+  }
+  function avoidList(type, topic) { return promptContext(type, topic).avoid; }
+
+  window.Bank = { buildPrompt, parseReply, avoidList, loadCustom, topics, spellWords, guessItems, parseAny, addItems, removeItem, clearCustom, exportJson, clean, loadSeen, markSeen, resetSeen, aiCfg, saveAiCfg, MODELS, generate, promptContext, norm };
 })();

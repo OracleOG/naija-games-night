@@ -2,7 +2,7 @@
 
 **▶ Play: https://oracleog.github.io/naija-games-night/**
 
-A family games-night app. The **TV shows the game** and **everyone plays on their phone**.
+A family games-night app. The **TV shows the game** and **everyone plays on their phone**, or on **paper with no phone at all** (see below).
 
 | Game | How it works |
 |---|---|
@@ -20,7 +20,22 @@ Play individually or as **Team A vs Team B**. Team score is the average per play
 4. Turn on **Teams** in the lobby if you want them. Tap ⇄ on a player to move them to the other team, and **Rename** to name the teams.
 5. Press **Choose a game**, pick the topics, number of questions and timer, then **Start**.
 
-Keyboard on the TV or laptop: **N** or **→** moves to the next screen.
+### Next question, pause, and the TV remote
+
+- After each answer is shown, the **next question loads by itself** (Auto 5s / 8s / 12s, or **Manual** on the Choose-a-game screen). A countdown shows at the bottom.
+- **⏸ Pause** (on the TV, or on the quizmaster's phone) freezes the timer and the auto-next, and phones show "Paused". Press **▶ Resume** to carry on.
+- **Remote or keyboard:** the **arrow keys** move between buttons and **OK/Enter** presses them. **N** (or ⏭ / Page Down) goes to the next question; **P** (or ⏯) pauses. Works with most smart-TV remotes and wireless presenter clickers.
+
+### Playing without phones (📝 paper / scorekeeper mode)
+
+Not everyone has a phone, or you'd rather write answers down? The app can just **keep score**.
+
+1. In the lobby, type each person's name under **📝 No phone?** and press **Enter** (in team mode, press **+ Team A** / **+ Team B**). Paper players and phone players can play together.
+2. Play any game as normal. The TV shows the question, word or clues and runs the timer. Everyone writes their answer.
+3. When the answer is revealed, **tap the names of the people who got it right, in the order they answered** (1st, 2nd, …). Tap again for ✗ wrong (matters only if you use a wrong-answer penalty), and once more to clear. Scores update straight away using your scoring rules. With paper players there's no auto-next, so you have time to mark. The quizmaster's phone can do the marking too.
+4. **📝 Scores** (in the lobby and on the results screen) shows everyone's points **per round** as a table. Type points for anyone, e.g. totals from a pen-and-paper round, a bonus, or a penalty with a minus. Use **−100 / +100**, name the column, and press **Add to scores**. **Undo last column** takes it back.
+
+Everything, including the history, is saved on the TV, so a refresh doesn't lose it.
 
 **If something drops:** phones reconnect automatically, even after a refresh. If the TV page is refreshed, press **↩︎ Resume room** and everyone comes back with their scores.
 
@@ -46,6 +61,8 @@ On the TV, open **📚 Questions** (from the lobby or the game setup).
 
 Use an existing topic name (e.g. `Bible Facts`) to add to it, or a new name to create a new topic. You can also paste JSON, or load a `.json`/`.csv` file. The **Example** buttons show both formats, including Spelling Bee words and Guess the Name puzzles.
 
+**📋 Prompt for any AI (free):** choose the game, then fill in the topic, how many, difficulty and who's playing. Leave a box empty and it stays as a **[PLACEHOLDER]** you can edit. Press **Copy prompt** and paste it into any AI chat (ChatGPT, Claude, Gemini, Meta AI…). The prompt asks for variety across eras, regions, men and women, and less-obvious facts, and lists what you already have so the AI doesn't repeat it. Then paste the AI's **whole reply** back into the box (code fences and chatter are fine) and press **Check the reply**. Review the list, untick anything wrong, and add the rest. The ready-made prompts are also in [PROMPTS.md](PROMPTS.md).
+
 **✨ Generate with AI:** type a topic (e.g. "Nollywood classics", "Book of Acts", "Lagos"), choose the game, difficulty and how many, then add any special wishes. Claude writes questions in the same style as the built-in ones and avoids ones you already have. You review the list, untick anything that looks wrong, and add the rest.
 - It needs a Claude API key: <https://console.anthropic.com> → API keys. Add a little credit and set a monthly spend limit.
 - The key is saved **only in that browser**. Don't use it on a computer you share with people outside the family.
@@ -53,7 +70,7 @@ Use an existing topic name (e.g. `Bible Facts`) to add to it, or a new name to c
 
 **⭐ My questions:** see, delete or **download** what you added. Added questions live in the TV browser only. Download a backup, or send the file to whoever maintains the game so the questions can be added to `js/content.js` for everyone.
 
-Questions already played are saved and kept for last, so game nights don't repeat. Use **↺ Forget played questions** to reset this.
+**Less repetition:** each round picks questions nobody has played yet first, in random order, spread across topics and categories. Once everything has been played, the ones played longest ago come back first. Use **↺ Forget played questions** to start fresh.
 
 To add questions permanently for everyone, edit `js/content.js` (the format is explained at the top). Please re-check the **Current Affairs** topic before each game night, because those facts go out of date.
 
@@ -72,6 +89,14 @@ All the music and sound effects are generated live in the browser: talking drum,
 - Phones connect straight to the TV over **WebRTC** using [PeerJS](https://peerjs.com). The free PeerJS cloud server only introduces the devices to each other; game data then goes device to device.
 - Everyone needs internet, which is used to find each other. Being on the same Wi-Fi works best.
 
+### Fast, reliable connections
+
+- Taps register the moment a finger touches the screen, and "who was first" uses each phone's own reaction time, so a slow network doesn't cost anyone 1st place.
+- Phones send a heartbeat every 2 seconds. A dropped link is noticed within about 6 seconds and reconnects by itself, and an answer sent during a blip is re-sent automatically. A red **Reconnecting…** bar shows on the phone while this happens.
+- The lobby shows each phone's delay (green = good, yellow = ok, red = slow).
+- **Tips:** keep everyone on the **same Wi-Fi** (not mobile data). If the TV's browser is slow, **mute the music** (🔊), because it's generated live. Use a laptop over HDMI if the smart-TV browser struggles.
+- **Very strict networks** (some offices or hotels) may block device-to-device links. You can add your own TURN relay server to the TV's address: `?turn=turn:your.server:3478&tu=username&tp=password`. The QR code passes it on to the phones.
+
 ## Hosting
 
 Any static host works. Upload this folder as it is:
@@ -83,3 +108,5 @@ Any static host works. Upload this folder as it is:
 ## Testing locally without internet
 
 Run your own PeerJS signalling server (`npx peerjs --port 9000`) and add `?peer=localhost:9000` to the TV's URL. The QR code passes it on to the phones.
+
+Automated tests (Playwright, with a local PeerJS server on port 9000 and this folder served on 8081): `node tests/e2e-phones.js shots`, `node tests/e2e-paper.js shots`, `node tests/e2e-ai.js shots`.
