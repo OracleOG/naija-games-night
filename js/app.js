@@ -38,7 +38,7 @@
   }
   // ---- 🌍 geography answers: "Lagos State", "lagos", "Lagoss" and "Lagos" all match "Lagos".
   // Lists use "Shown|Also accepted|…". Returns the index of the match, -1 for none, -2 if it could be several.
-  const GEO_STRIP = /\b(state|states|province|provinces|region|regions|county|department|prefecture|governorate|territory|territories|emirate|parish|canton|city|of|the|federal|capital|district|autonomous|community|republic)\b/g;
+  const GEO_STRIP = /\b(state|states|province|provinces|region|regions|county|department|prefecture|governorate|territory|territories|emirate|parish|canton|city|of|the|federal|capital|district|autonomous|community|republic|counties|departments|districts|parishes|cantons|prefectures|governorates|emirates|oblast|krai|kray|okrug|voivodeship|municipality|island|islands)\b/g;
   function geoKeys(str) {
     const t = String(str || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/&/g, " and ")
       .replace(/\bsaint\b|\bst\b\.?/g, " st ").replace(/[^a-z0-9 ]+/g, " ");

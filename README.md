@@ -42,7 +42,7 @@ Everything, including the history, is saved on the TV, so a refresh doesn't lose
 
 ## 🌍 Capital Clash (geography)
 
-Every continent → every country (all 193 UN members) → states or regions for 45 countries. It is played turn by turn, so it works best as **Team A vs Team B**.
+Every continent → every country (all 193 UN members) → states or regions for 134 countries, including **every country in Africa, Europe and North America**. It is played turn by turn, so it works best as **Team A vs Team B**.
 
 **How a turn goes**
 
@@ -69,6 +69,8 @@ The capital is always shown at the end too, with notes where it's tricky. For ex
 npm install countries-list@3.4.1
 node tools/build-geo.js node_modules/countries-list
 ```
+
+Where a country has many small units, the game uses a bigger, better-known level: for example the 5 historical lands of Latvia, the 4 regions of Uganda, the islands of Cabo Verde, Malta and the Bahamas, and the 12 statistical regions of Slovenia. Recent changes are included: Burkina Faso's 17 renamed regions (2025, old names also count), Burundi's 5 provinces (2025), Angola's 21 provinces (2024), Norway's 15 counties (2024) and Mali's 19 regions. Russia's list is the 83 regions the UN recognises.
 
 Israel is left out because its capital is disputed. Russia counts as Europe, and Turkey, Egypt and others are also accepted for their second continent in the "other countries" stage.
 
