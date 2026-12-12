@@ -41,13 +41,16 @@ Everything, including the history, is saved on the TV, so a refresh doesn't lose
 
 ## Scoring rules (you decide)
 
+Press **ℹ️ Rules** (top of the TV screen) or **ℹ️ Explain the rules** on the Choose-a-game screen for a full explanation, written from your current settings with worked examples. Opening it during a question pauses the game until you close it.
+
 On the **Choose a game** screen, pick a preset and change any of the numbers:
 
 - **⚡ Faster = more points:** a correct answer scores between the slowest and fastest values (default 500–1000), depending on speed.
 - **🥇 1st, 2nd, 3rd…:** points by the order people got it right (default 1000, 800, 600, 500, 400, then 300 for everyone else who's right). The TV records the moment each answer arrives.
 - **👑 Only the fastest scores:** first correct answer takes it all.
 - **🟰 Same points for everyone** who gets it right.
-- Extras: a **penalty for wrong answers** (stops wild guessing), a **streak bonus** (e.g. +100 after 3 in a row), and **double points on the last question**.
+- Extras: a **penalty for wrong answers** (stops wild guessing), a **streak bonus**, and **double points on the last question**.
+- **Streak bonus:** by default it's for being **1st** (the quickest right answer) several questions in a row, e.g. +100 once you've been 1st 3 times running. Being right but 2nd or later resets the streak. Switch it to **"getting it right (any place)"** if you'd rather reward everyone who keeps getting answers right.
 
 ## Adding your own questions
 
@@ -68,7 +71,16 @@ Use an existing topic name (e.g. `Bible Facts`) to add to it, or a new name to c
 - The key is saved **only in that browser**. Don't use it on a computer you share with people outside the family.
 - Each batch costs a few US cents. Claude Opus 5.5 gives the best quality; Haiku is much cheaper.
 
-**⭐ My questions:** see, delete or **download** what you added. Added questions live in the TV browser only. Download a backup, or send the file to whoever maintains the game so the questions can be added to `js/content.js` for everyone.
+**⭐ My questions → 💾 Save permanently:** new questions first live only in the TV's browser. **Save permanently** writes them into [`questions/family.js`](questions/family.js) in this GitHub repo, so every device gets them for good. GitHub Pages takes a minute or two to update.
+- **One-time setup:** make a GitHub token. On github.com: your photo → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token.
+  - Repository access: **Only select repositories** → `naija-games-night`.
+  - Permissions → Repository → **Contents: Read and write**.
+  - Choose an expiry, then paste the token into the TV.
+
+  It's kept only on that TV and can only change this one repo. From then on, **new questions are saved permanently by themselves** the moment you add them.
+- **No token?** Press **⬇️ Download family.js**, then on github.com open the repo → `questions` folder → **Add file → Upload files** → drop the file → **Commit changes**.
+- If two devices save, both sets are kept: the game reads the latest file before saving. To remove a saved question, press ✕ next to it, then **Save permanently**.
+- A ⚠️ on **📚 Questions** means something is only on this TV and not saved yet.
 
 **Less repetition:** each round picks questions nobody has played yet first, in random order, spread across topics and categories. Once everything has been played, the ones played longest ago come back first. Use **↺ Forget played questions** to start fresh.
 
@@ -109,4 +121,4 @@ Any static host works. Upload this folder as it is:
 
 Run your own PeerJS signalling server (`npx peerjs --port 9000`) and add `?peer=localhost:9000` to the TV's URL. The QR code passes it on to the phones.
 
-Automated tests (Playwright, with a local PeerJS server on port 9000 and this folder served on 8081): `node tests/e2e-phones.js shots`, `node tests/e2e-paper.js shots`, `node tests/e2e-ai.js shots`.
+Automated tests (Playwright, with a local PeerJS server on port 9000 and this folder served on 8081): `node tests/e2e-phones.js shots`, `node tests/e2e-paper.js shots`, `node tests/e2e-ai.js shots`, `node tests/e2e-rules-save.js shots` (fakes the GitHub API).

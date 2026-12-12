@@ -1,12 +1,14 @@
-/* Naija Games Night — question bank: built-in + your own questions + AI-generated questions.
- * Your own/AI questions are saved in THIS browser (localStorage). Use "Download my questions"
- * to back them up or move them to another device.
+/* Naija Games Night — question bank: built-in + your family's saved questions + new ones.
+ * New questions are first saved in THIS browser (localStorage). "Save permanently" writes them
+ * into questions/family.js in your GitHub repo, so every device gets them for good.
  */
 (() => {
   "use strict";
   const CUSTOM_KEY = "naija-gn-custom";
   const SEEN_KEY = "naija-gn-seen";
   const AI_KEY = "naija-gn-ai";
+  const GH_KEY = "naija-gn-github";
+  const REMOVE_KEY = "naija-gn-remove"; // permanent questions marked for removal at the next save
   const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]/g, "");
 
   function loadCustom() {
@@ -14,9 +16,29 @@
     catch (_) { return { quiz: [], spell: [], guess: [] }; }
   }
   const saveCustom = (c) => localStorage.setItem(CUSTOM_KEY, JSON.stringify(c));
+  const nkey = (type, x) => (type === "quiz" ? "q:" + norm(x.q) : type === "spell" ? "s:" + norm(x.word) : "g:" + norm(x.answer));
+
+  // ---- permanent family questions (questions/family.js) + pending removals
+  function family() { const f = window.FAMILY_QUESTIONS || {}; return { quiz: f.quiz || [], spell: f.spell || [], guess: f.guess || [] }; }
+  const loadRemove = () => { try { return new Set(JSON.parse(localStorage.getItem(REMOVE_KEY) || "[]")); } catch (_) { return new Set(); } };
+  function toggleRemove(type, item) { const r = loadRemove(), k = nkey(type, item); r.has(k) ? r.delete(k) : r.add(k); localStorage.setItem(REMOVE_KEY, JSON.stringify([...r])); }
+  // everything that isn't built in: saved family questions (minus removals) + this browser's new ones
+  function merged(base = family()) {
+    const rm = loadRemove(), local = loadCustom(), out = { quiz: [], spell: [], guess: [] }, seen = new Set();
+    for (const type of ["quiz", "spell", "guess"]) for (const x of [...base[type], ...local[type]]) {
+      const k = nkey(type, x); if (rm.has(k) || seen.has(k)) continue; seen.add(k); out[type].push(x);
+    }
+    return out;
+  }
+  function pendingCount() {
+    const fam = new Set(["quiz", "spell", "guess"].flatMap((t) => family()[t].map((x) => nkey(t, x))));
+    const local = loadCustom(), added = ["quiz", "spell", "guess"].reduce((n, t) => n + local[t].filter((x) => !fam.has(nkey(t, x))).length, 0);
+    const removed = [...loadRemove()].filter((k) => fam.has(k)).length;
+    return { added, removed, total: added + removed };
+  }
 
   function topics() {
-    const c = loadCustom();
+    const c = merged();
     const list = QUIZ_TOPICS.map((t) => ({ ...t, questions: t.questions.slice() }));
     for (const q of c.quiz) {
       const name = (q.topic || "My Questions").trim();
@@ -26,8 +48,8 @@
     }
     return list;
   }
-  const spellWords = () => SPELLING_WORDS.concat(loadCustom().spell);
-  const guessItems = () => GUESS_ITEMS.concat(loadCustom().guess);
+  const spellWords = () => SPELLING_WORDS.concat(merged().spell);
+  const guessItems = () => GUESS_ITEMS.concat(merged().guess);
   const keyOf = (type, x) => type === "quiz" ? "q:" + x.q : type === "spell" ? "s:" + x.word : "g:" + x.answer;
 
   function existingKeys() {
@@ -118,8 +140,67 @@
   }
   function removeItem(type, idx) { const c = loadCustom(); c[type].splice(idx, 1); saveCustom(c); }
   function clearCustom() { saveCustom({ quiz: [], spell: [], guess: [] }); }
+  // ---- Save permanently: commit questions/family.js to GitHub (or download it to upload by hand)
+  const fileText = (data) => `// Naija Games Night: your family's own questions, saved permanently for every device.
+// The game updates this file when you press "Save permanently" on the TV (📚 Questions → ⭐ My questions).
+// You can also edit it by hand: same format as the examples in js/content.js.
+window.FAMILY_QUESTIONS = ${JSON.stringify(data, null, 1)};
+`;
+  function parseFamilyFile(text) {
+    const m = String(text).match(/window\.FAMILY_QUESTIONS\s*=\s*([\s\S]*?);?\s*$/);
+    if (!m) return { quiz: [], spell: [], guess: [] };
+    const d = JSON.parse(m[1].trim().replace(/;\s*$/, "")); return { quiz: d.quiz || [], spell: d.spell || [], guess: d.guess || [] };
+  }
+  const b64encode = (str) => { const bytes = new TextEncoder().encode(str); let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(bin); };
+  const b64decode = (b64) => new TextDecoder().decode(Uint8Array.from(atob(String(b64).replace(/\s/g, "")), (c) => c.charCodeAt(0)));
+  function defaultRepo() {
+    const m = location.hostname.match(/^([a-z0-9-]+)\.github\.io$/i), seg = location.pathname.split("/").filter(Boolean)[0];
+    return m && seg ? `${m[1]}/${seg}` : "OracleOG/naija-games-night";
+  }
+  const ghCfg = () => { try { return { repo: defaultRepo(), branch: "main", ...JSON.parse(localStorage.getItem(GH_KEY) || "{}") }; } catch (_) { return { repo: defaultRepo(), branch: "main" }; } };
+  const saveGhCfg = (patch) => localStorage.setItem(GH_KEY, JSON.stringify({ ...ghCfg(), ...patch }));
+  const PATH = "questions/family.js";
+  function settle(data) { window.FAMILY_QUESTIONS = data; clearCustom(); localStorage.removeItem(REMOVE_KEY); }
+
+  async function saveToGitHub() {
+    const cfg = ghCfg(); if (!cfg.token) throw new Error("Paste a GitHub token first.");
+    const repo = String(cfg.repo || "").trim().replace(/^https?:\/\/github\.com\//, "").replace(/\/$/, "");
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error("The repo should look like owner/name, e.g. OracleOG/naija-games-night.");
+    const url = `https://api.github.com/repos/${repo}/contents/${PATH}`;
+    const headers = { Authorization: `Bearer ${cfg.token.trim()}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+    const explain = async (res) => {
+      const msg = (await res.json().catch(() => ({}))).message || res.statusText;
+      if (res.status === 401) return "GitHub says the token is wrong or expired. Make a new one.";
+      if (res.status === 403) return "The token isn't allowed to change this repo. Give it Contents: Read and write on " + repo + ". (" + msg + ")";
+      if (res.status === 404) return "Couldn't find " + repo + " (or the token can't see it). Check the repo name and that the token includes this repo.";
+      return `GitHub error ${res.status}: ${msg}`;
+    };
+    for (let attempt = 0; attempt < 3; attempt++) {
+      // read the latest file first, so questions saved from another device are kept
+      let sha, remote = { quiz: [], spell: [], guess: [] };
+      let res;
+      try { res = await fetch(`${url}?ref=${encodeURIComponent(cfg.branch || "main")}&t=${Date.now()}`, { headers, cache: "no-store" }); }
+      catch (e) { throw new Error("Couldn't reach GitHub. Check the internet connection."); }
+      if (res.ok) { const j = await res.json(); sha = j.sha; try { remote = parseFamilyFile(b64decode(j.content)); } catch (_) { throw new Error(PATH + " on GitHub has been edited into a broken format. Fix it on GitHub first."); } }
+      else if (res.status !== 404 || !(await fetch(`https://api.github.com/repos/${repo}`, { headers })).ok) throw new Error(await explain(res));
+      const data = merged(remote), n = data.quiz.length + data.spell.length + data.guess.length;
+      const p = pendingCount();
+      const body = { message: `Family questions: ${p.added ? `add ${p.added}` : ""}${p.added && p.removed ? ", " : ""}${p.removed ? `remove ${p.removed}` : ""}${p.total ? "" : "update"} (${n} in total)`, content: b64encode(fileText(data)), branch: cfg.branch || "main", ...(sha ? { sha } : {}) };
+      const put = await fetch(url, { method: "PUT", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (put.ok) { settle(data); return { ...p, total: n }; }
+      if (put.status === 409 || put.status === 422) continue; // someone saved at the same moment: read again and retry
+      throw new Error(await explain(put));
+    }
+    throw new Error("GitHub kept reporting a clash. Try again in a minute.");
+  }
+  function downloadFamilyFile() {
+    const blob = new Blob([fileText(merged())], { type: "text/javascript" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "family.js"; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
   function exportJson() {
-    const blob = new Blob([JSON.stringify(loadCustom(), null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify(merged(), null, 2)], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "naija-games-night-my-questions.json"; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
@@ -279,5 +360,5 @@ House style:
   }
   function avoidList(type, topic) { return promptContext(type, topic).avoid; }
 
-  window.Bank = { buildPrompt, parseReply, avoidList, loadCustom, topics, spellWords, guessItems, parseAny, addItems, removeItem, clearCustom, exportJson, clean, loadSeen, markSeen, resetSeen, aiCfg, saveAiCfg, MODELS, generate, promptContext, norm };
+  window.Bank = { family, merged, pendingCount, toggleRemove, loadRemove, nkey, ghCfg, saveGhCfg, saveToGitHub, downloadFamilyFile, parseFamilyFile, fileText, buildPrompt, parseReply, avoidList, loadCustom, topics, spellWords, guessItems, parseAny, addItems, removeItem, clearCustom, exportJson, clean, loadSeen, markSeen, resetSeen, aiCfg, saveAiCfg, MODELS, generate, promptContext, norm };
 })();

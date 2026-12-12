@@ -74,7 +74,7 @@
   const HOST_KEY = "naija-gn-host";
   const RULES_KEY = "naija-gn-rules";
   // Scoring rules — the family decides! Editable on the "Choose a game" screen.
-  const DEFAULT_RULES = { mode: "speed", max: 1000, min: 500, order: [1000, 800, 600, 500, 400], orderRest: 300, wrongPenalty: 0, streakBonus: 100, streakAfter: 3, lastDouble: false };
+  const DEFAULT_RULES = { mode: "speed", max: 1000, min: 500, order: [1000, 800, 600, 500, 400], orderRest: 300, wrongPenalty: 0, streakBonus: 100, streakAfter: 3, streakOn: "first", lastDouble: false };
   const RULE_PRESETS = {
     speed: { label: "⚡ Faster = more points", set: { mode: "speed", max: 1000, min: 500 } },
     order: { label: "🥇 1st, 2nd, 3rd…", set: { mode: "order", order: [1000, 800, 600, 500, 400], orderRest: 300 } },
@@ -97,6 +97,7 @@
     if (resume) Object.assign(H, resume);
     H.rules = { ...DEFAULT_RULES, ...(H.rules || {}) };
     H.used = { ...Bank.loadSeen(), ...(H.used || {}) };
+    try { navigator.storage?.persist?.(); } catch (_) {} // ask the browser never to clear this TV's saved data
     H.paused = false; H.history = H.history || []; H.scoreEntry = { label: "", vals: {} };
     const qsGroup = (g) => (g === "ai" ? QS.ai : g === "pr" ? QS.pr : QS);
     const QS = { tab: "add", pr: { type: "quiz", topic: "", count: 15, difficulty: "mixed", audience: "", extra: "", avoid: true, reply: "", msg: "", results: [], picked: {} }, imp: "", impMsg: "", ai: { type: "quiz", topic: "", difficulty: "mixed", count: 10, notes: "", busy: false, msg: "", results: [], picked: {} } };
@@ -350,8 +351,10 @@
         const a = R.answers[p.pid] || (mi >= 0 ? { correct: true, t: (R.time * mi) / Math.max(2, marks.length + 1) } : xs.includes(p.pid) ? { done: true } : null); let pts = 0;
         if (a && a.correct) {
           pts = basePoints(a, R.places[p.pid]);
-          p.streak = (p.streak || 0) + 1;
-          if (ru.streakBonus && p.streak >= ru.streakAfter) pts += ru.streakBonus;
+          // streak = questions in a row you were 1st on (default), or got right at all (if chosen)
+          const counts = ru.streakOn === "any" || R.places[p.pid] === 1;
+          p.streak = counts ? (p.streak || 0) + 1 : 0;
+          if (counts && ru.streakBonus && p.streak >= ru.streakAfter) pts += ru.streakBonus;
         } else {
           p.streak = 0;
           if (a && (a.done || a.attempts) && ru.wrongPenalty) pts = -ru.wrongPenalty; // only if they actually answered
@@ -467,16 +470,72 @@
       if (H.phase === "reveal" && item) {
         const a = R.answers[pid];
         const correctText = item.kind === "mcq" ? item.options[item.answer] : item.kind === "spell" ? item.word : item.answer;
-        return { ...base, screen: "result", correct: !!a?.correct, answered: !!a, points: R.deltas[pid] || 0, place: R.places?.[pid] || 0, orderMode: H.rules.mode === "order", correctText, streak: p.streak, streakAfter: H.rules.streakAfter, streakBonus: H.rules.streakBonus, lastDouble: H.rules.lastDouble && R.idx === R.items.length - 1 };
+        return { ...base, screen: "result", correct: !!a?.correct, answered: !!a, points: R.deltas[pid] || 0, place: R.places?.[pid] || 0, orderMode: H.rules.mode === "order", correctText, streak: p.streak, streakAfter: H.rules.streakAfter, streakBonus: H.rules.streakBonus, streakOn: H.rules.streakOn, lastDouble: H.rules.lastDouble && R.idx === R.items.length - 1 };
       }
       if (H.phase === "final") return { ...base, screen: "final", teamScores: H.teamMode ? teamScores() : null, teamNames: H.teamNames };
       return { ...base, screen: "lobby" };
     }
 
     // ---- TV rendering
+    // ---- ℹ️ Rules explained (an overlay; written from the CURRENT settings so the numbers are always right)
+    let infoOpen = false, infoPaused = false;
+    function openInfo() {
+      infoOpen = true;
+      if ((H.phase === "question" || H.phase === "reveal") && !H.paused) { togglePause(); infoPaused = true; } // freeze the game while reading
+      render(true); document.getElementById("infoClose")?.focus();
+    }
+    function closeInfo() {
+      infoOpen = false;
+      if (infoPaused && H.paused) togglePause(); else render(true);
+      infoPaused = false;
+    }
+    function rulesInfoHtml() {
+      const ru = H.rules, s = H.setup, T = s.type === "quiz" ? s.time : Math.max(30, s.time), half = Math.round(T / 4);
+      const speedPts = (t) => Math.round(ru.min + (ru.max - ru.min) * Math.max(0, 1 - t / T));
+      const ord = (n) => ["1st", "2nd", "3rd"][n - 1] || n + "th";
+      let scoring;
+      if (ru.mode === "speed") scoring = `<p><b>⚡ Faster = more points.</b> A right answer is worth between <b>${ru.max}</b> (answered instantly) and <b>${ru.min}</b> (answered as the time runs out), sliding smoothly in between.</p>
+        <p class="ex">Example with ${T}-second questions: right after 1 second → <b>${speedPts(1)}</b>; after ${half} seconds → <b>${speedPts(half)}</b>; after ${Math.round(T / 2)} seconds → <b>${speedPts(T / 2)}</b>; in the last second → about <b>${speedPts(T - 1)}</b>.</p>`;
+      else if (ru.mode === "order" && ru.order.length === 1 && !ru.orderRest) scoring = `<p><b>👑 Only the fastest scores.</b> The first person to get it right gets <b>${ru.order[0]}</b>. Everyone else gets nothing, even if they're right.</p>`;
+      else if (ru.mode === "order") scoring = `<p><b>🥇 Points by place.</b> Among the people who get it right, the quickest gets the most:</p>
+        <p class="ex">${ru.order.map((v, i) => `${ord(i + 1)}: <b>${v}</b>`).join(" · ")} · everyone else who's right: <b>${ru.orderRest}</b>.</p>
+        <p>Wrong answers don't take a place. If the 1st person to answer is wrong, the next one who's right is 1st.</p>`;
+      else scoring = `<p><b>🟰 Same points for everyone.</b> Every right answer gets <b>${ru.max}</b>, however fast or slow.</p>`;
+      const streak = ru.streakBonus ? (ru.streakOn === "any"
+        ? `<p><b>🔥 Streak bonus: +${ru.streakBonus}</b> for every right answer once you've got <b>${ru.streakAfter} in a row right</b> (any place counts). A wrong answer or no answer resets it to zero.</p>
+           <p class="ex">Example: ${Array.from({ length: ru.streakAfter }, () => "right").join(", ")} → ${ru.streakAfter === 1 ? "it gets" : `the ${ord(ru.streakAfter)} one gets`} +${ru.streakBonus}, and so does every right answer after that while it lasts.</p>`
+        : `<p><b>🔥 Streak bonus: +${ru.streakBonus}</b> for being <b>1st</b> (the quickest right answer) <b>${ru.streakAfter} questions in a row</b>, and on every question after that while you stay 1st. Being right but 2nd or later, wrong, or not answering resets your streak to zero, so only the person who keeps winning gets it.</p>
+           <p class="ex">Example: Ada is 1st on ${ru.streakAfter === 1 ? "question 1" : `questions ${Array.from({ length: ru.streakAfter }, (_, i) => i + 1).join(", ").replace(/, (\d+)$/, " and $1")}`} → she gets +${ru.streakBonus} on question ${ru.streakAfter}${ru.streakAfter > 1 ? "" : " and every question she wins after that"}. If Daddy beats her on question ${ru.streakAfter + 1}, her streak goes back to 0.</p>`)
+        : `<p><b>🔥 Streak bonus:</b> off (set it above 0 to turn it on).</p>`;
+      const pen = ru.wrongPenalty ? `<p><b>➖ Wrong answer: −${ru.wrongPenalty}.</b> Only if you actually answer and get it wrong. Not answering costs nothing, so don't guess wildly. In Guess the Name it applies only if you never get it right (wrong tries before a right guess are fine).</p>` : `<p><b>➖ Wrong answers</b> cost nothing (set a penalty to stop wild guessing).</p>`;
+      const dbl = ru.lastDouble ? `<p><b>✨ Last question counts double:</b> everything on it is ×2: points, the streak bonus and any penalty.</p>` : "";
+      return `<div class="info-backdrop" data-act="info-close"><div class="info-modal" role="dialog" aria-label="Rules explained">
+        <div class="row"><h2 style="margin:0">ℹ️ How the game works</h2><span class="spacer"></span><button id="infoClose" class="primary" data-act="info-close">✕ Close</button></div>
+        <div class="info-cols">
+        <section><h3>🎮 The games</h3>
+          <p><b>❓ Quiz:</b> 4 options, one is right. Tap your answer on your phone. Your first tap is final.</p>
+          <p><b>🐝 Spelling Bee:</b> the TV says the word, its meaning and a sentence (🔁 repeats it). Spell it on your phone. <b>One try</b>, and the spelling must be exact. Capitals don't matter.</p>
+          <p><b>🕵🏾 Guess the Name:</b> a new clue appears every ${Math.round(T / 4)}–${Math.round(T / 3)} seconds and letters are slowly revealed. You get <b>3 tries</b>. Small typos are forgiven (1 letter on names of 5+ letters, 2 on 9+), and nicknames like “Fela” count. Guessing earlier, from fewer clues, scores more.</p>
+          <p><b>⏱ Time:</b> each question has ${T} seconds (change it on this screen). It ends early when everyone with a phone has answered.</p>
+        </section>
+        <section><h3>⚖️ Scoring (your current rules)</h3>
+          ${scoring}${streak}${pen}${dbl}
+          <p><b>⏱ Who was first?</b> On phones, it's how quickly each person answered after the question appeared on <i>their own</i> phone, so a slow connection doesn't cost anyone. For players without phones, it's the order you tap their names.</p>
+        </section>
+        <section><h3>👥 Teams &amp; scores</h3>
+          <p><b>Team score = the average points per player</b>, so a team of 3 isn't beaten just for being bigger than a team of 2. Each person still has their own score.</p>
+          <p>Scores carry on from round to round all night. <b>📝 Scores</b> shows every round as a column, and lets you add or take away points by hand (paper rounds, bonuses, penalties). <b>Reset scores</b> starts everyone from 0.</p>
+          <h3>📝 Playing without a phone</h3>
+          <p>Add names under <b>📝 No phone?</b> in the lobby. They write their answers down; when the answer is shown, tap who got it right <b>in the order they answered</b>. Tap again for ✗ wrong, once more to clear. The same scoring rules apply.</p>
+          <h3>⏭ Moving on</h3>
+          <p>The next question loads by itself ${s.autoNext ? `<b>${s.autoNext} seconds</b> after the answer is shown` : "only when you press <b>Next</b> (Manual)"}${paperPlayers().length ? " (except when there are paper players to mark)" : ""}. <b>⏸ Pause</b> stops the clock. Remote/keyboard: arrows move, OK presses, <b>N</b> = next, <b>P</b> = pause. A <b>quizmaster</b> (ticked when joining) controls the game from their phone, sees the answers and isn't scored.</p>
+        </section></div></div></div>`;
+    }
+
     function header(extra = "") {
       return `<div class="tv-header"><div class="title"><span class="logo"><span class="flag"></span></span>Naija Games Night</div>
         <span class="spacer"></span>${extra}
+        <button id="btnInfo" data-act="info" class="ghost" title="How the game and scoring work">ℹ️ Rules</button>
         <span class="sound-ctl"><button id="btnMute" data-act="mute" class="ghost" title="Sound on/off">${window.Sound?.muted ? "🔇" : "🔊"}</button>
           <input type="range" id="vol" min="0" max="1" step="0.05" value="${window.Sound?.musicVol ?? 0.5}" title="Music volume" />
           <label class="ghost songbtn" tabindex="0" title="Play your own song from this device">🎵 ${esc(window.Sound?.customName ? window.Sound.customName.slice(0, 18) : "My song")}<input type="file" id="songFile" accept="audio/*" hidden /></label>
@@ -497,7 +556,7 @@
         html += ["A", "B"].sort((x, y) => ts[y] - ts[x]).map((t, i) => `<div class="brow team${t}" style="font-size:1.2em"><span class="rk">${i + 1}</span>${esc(H.teamNames[t])}<span class="pts">${ts[t]} <span class="hint">avg</span></span></div>`).join("");
         html += `<div class="hint" style="margin-top:.4em">Players</div>`;
       }
-      html += ranking().slice(0, limit).map((p, i) => `<div class="brow ${H.teamMode && p.team ? "team" + p.team : ""}"><span class="rk">${i + 1}</span><span>${esc(p.avatar)}</span>${esc(p.name)}${p.streak >= 3 ? " 🔥" : ""}<span class="pts">${p.score}${deltas && deltas[p.pid] ? `<span class="delta ${deltas[p.pid] < 0 ? "neg" : ""}">${deltas[p.pid] > 0 ? "+" : ""}${deltas[p.pid]}</span>` : ""}</span></div>`).join("");
+      html += ranking().slice(0, limit).map((p, i) => `<div class="brow ${H.teamMode && p.team ? "team" + p.team : ""}"><span class="rk">${i + 1}</span><span>${esc(p.avatar)}</span>${esc(p.name)}${H.rules.streakBonus && p.streak >= H.rules.streakAfter ? " 🔥" : ""}<span class="pts">${p.score}${deltas && deltas[p.pid] ? `<span class="delta ${deltas[p.pid] < 0 ? "neg" : ""}">${deltas[p.pid] > 0 ? "+" : ""}${deltas[p.pid]}</span>` : ""}</span></div>`).join("");
       return html || `<div class="empty">No scores yet</div>`;
     }
     function timerHtml(left, total) {
@@ -530,7 +589,7 @@
       else if (H.phase === "questions") html = renderQuestions();
       else if (H.phase === "scores") html = renderScores();
       const focusId = document.activeElement?.id;
-      $app.innerHTML = `<div class="tv">${html}</div>`;
+      $app.innerHTML = `<div class="tv">${html}</div>${infoOpen ? rulesInfoHtml() : ""}`;
       if (H.phase === "lobby") drawQr();
       const fEl = focusId && document.getElementById(focusId);
       if (fEl) { fEl.focus(); if (fEl.tagName === "INPUT" && fEl.type === "text") fEl.setSelectionRange(fEl.value.length, fEl.value.length); }
@@ -575,7 +634,7 @@
           <div class="footer-bar">
             <button id="btnStart" class="primary" data-act="tosetup" style="font-size:1.3em" ${scored.length ? "" : "disabled"}>Choose a game ▶</button>
             <span class="spacer"></span>
-            <button id="btnQs" data-act="questions" class="ghost">📚 Questions</button>
+            <button id="btnQs" data-act="questions" class="ghost">📚 Questions${Bank.pendingCount().total ? " ⚠️" : ""}</button>
             <button id="btnScores" data-act="scores" class="ghost">📝 Scores</button>
             <button id="btnReset" data-act="reset" class="ghost">Reset scores</button>
             <button id="btnFs" data-act="fs" class="ghost">⛶ Fullscreen</button>
@@ -604,14 +663,15 @@
       const ru = H.rules;
       const num = (k, v, w = 5) => `<input type="number" class="num" data-rule="${k}" value="${v}" style="width:${w}em" />`;
       const presetOn = (k) => { const p = RULE_PRESETS[k].set; return Object.keys(p).every((x) => JSON.stringify(p[x]) === JSON.stringify(ru[x])); };
-      opts += `<hr class="sep"/><h4>⚖️ Scoring rules <span class="muted">— you decide</span></h4>
+      opts += `<hr class="sep"/><h4>⚖️ Scoring rules <span class="muted">— you decide</span> <button id="btnInfo2" class="ghost sm" data-act="info">ℹ️ Explain the rules</button></h4>
         <div class="toggle-grid">${Object.entries(RULE_PRESETS).map(([k, p]) => `<button id="preset-${k}" class="${presetOn(k) ? "on" : ""}" data-act="preset" data-val="${k}">${p.label}</button>`).join("")}</div>
         <div class="rules-row">
           ${ru.mode === "speed" ? `<label>Fastest correct ${num("max", ru.max)}</label><label>Slowest correct ${num("min", ru.min)}</label>` : ""}
           ${ru.mode === "order" ? `<label>Points by place (1st, 2nd, 3rd…) <input type="text" class="num" data-rule="order" value="${ru.order.join(", ")}" style="width:13em" /></label><label>Everyone else who's right ${num("orderRest", ru.orderRest)}</label>` : ""}
           ${ru.mode === "flat" ? `<label>Points for a correct answer ${num("max", ru.max)}</label>` : ""}
           <label>Wrong answer penalty ${num("wrongPenalty", ru.wrongPenalty, 4)}</label>
-          <label>Streak bonus ${num("streakBonus", ru.streakBonus, 4)} after ${num("streakAfter", ru.streakAfter, 3)} in a row</label>
+          <label>Streak bonus ${num("streakBonus", ru.streakBonus, 4)} after ${num("streakAfter", ru.streakAfter, 3)} in a row
+            <select data-rule="streakOn"><option value="first" ${ru.streakOn !== "any" ? "selected" : ""}>being 1st</option><option value="any" ${ru.streakOn === "any" ? "selected" : ""}>getting it right (any place)</option></select></label>
           <label class="chk"><input type="checkbox" data-rule="lastDouble" ${ru.lastDouble ? "checked" : ""}/> Double points on the last question</label>
         </div>`;
       return `${header()}<h2 style="margin:0">Choose the next game ${H.roundsPlayed ? `<span class="muted">(round ${H.roundsPlayed + 1} — scores carry over)</span>` : ""}</h2>
@@ -725,10 +785,10 @@
       return Bank.buildPrompt(pr.type, pr, avoid);
     }
     function renderQuestions() {
-      const c = Bank.loadCustom(), cfg = Bank.aiCfg(), ai = QS.ai, TOP = Bank.topics();
+      const c = Bank.loadCustom(), cfg = Bank.aiCfg(), ai = QS.ai, TOP = Bank.topics(), fam = Bank.family(), pend = Bank.pendingCount();
       const total = { quiz: TOP.reduce((n, t) => n + t.questions.length, 0), spell: Bank.spellWords().length, guess: Bank.guessItems().length };
-      const mine = c.quiz.length + c.spell.length + c.guess.length;
-      const tabs = [["add", "➕ Add your own"], ["prompt", "📋 Prompt for any AI"], ["ai", "✨ Generate with AI"], ["mine", `⭐ My questions (${mine})`]]
+      const mine = Bank.merged().quiz.length + Bank.merged().spell.length + Bank.merged().guess.length;
+      const tabs = [["add", "➕ Add your own"], ["prompt", "📋 Prompt for any AI"], ["ai", "✨ Generate with AI"], ["mine", `⭐ My questions (${mine})${pend.total ? " ⚠️" : ""}`]]
         .map(([k, l]) => `<button id="qtab-${k}" class="${QS.tab === k ? "primary" : ""}" data-act="q-tab" data-val="${k}">${l}</button>`).join("");
       let body = "";
       if (QS.tab === "add") {
@@ -782,19 +842,39 @@
           ${ai.results.length ? `${previewHtml(ai.results, ai.picked, "q-pick")}
             <div class="row"><button class="primary" data-act="q-addai">Add ticked questions</button><button class="ghost" data-act="q-clearai">Discard</button></div>` : ""}`;
       } else {
-        const list = (type, label, fmt) => c[type].length ? `<h4>${label} (${c[type].length})</h4>${c[type].map((x, i) => `<div class="brow"><span style="flex:1">${fmt(x)}</span><button class="ghost" data-act="q-del" data-type="${type}" data-val="${i}">✕</button></div>`).join("")}` : "";
-        body = mine ? `${list("quiz", "Quiz", (q) => `<span class="tag">${esc(q.topic)}</span> ${esc(q.q)} → <b>${esc(q.options[q.answer])}</b>`)}
-          ${list("spell", "Spelling Bee", (w) => `<b>${esc(w.word)}</b> <span class="muted">${esc(w.level)}</span>`)}
-          ${list("guess", "Guess the Name", (g) => `<b>${esc(g.answer)}</b> <span class="muted">${esc(g.category)}</span>`)}
-          <div class="row"><button data-act="q-export">⬇️ Download my questions (backup)</button><button class="ghost" data-act="q-clearall">Delete all my questions</button></div>`
-          : `<div class="empty">You haven't added any questions yet. Use “Add your own” or “Generate with AI”.</div>`;
+        const gh = Bank.ghCfg(), rm = Bank.loadRemove(), famKeys = new Set(["quiz", "spell", "guess"].flatMap((t) => fam[t].map((x) => Bank.nkey(t, x))));
+        const fmt = { quiz: (q) => `<span class="tag">${esc(q.topic)}</span> ${esc(q.q)} → <b>${esc(q.options[q.answer])}</b>`, spell: (w) => `<b>${esc(w.word)}</b> <span class="muted">${esc(w.level)}</span>`, guess: (g) => `<b>${esc(g.answer)}</b> <span class="muted">${esc(g.category)}</span>` };
+        const NAMES = { quiz: "Quiz", spell: "Spelling Bee", guess: "Guess the Name" };
+        const localNew = (t) => c[t].map((x, i) => [x, i]).filter(([x]) => !famKeys.has(Bank.nkey(t, x)));
+        const listNew = ["quiz", "spell", "guess"].map((t) => localNew(t).length ? `<h4>${NAMES[t]} (${localNew(t).length})</h4>${localNew(t).map(([x, i]) => `<div class="brow"><span style="flex:1">${fmt[t](x)}</span><button class="ghost" data-act="q-del" data-type="${t}" data-val="${i}" title="Delete">✕</button></div>`).join("")}` : "").join("");
+        const listFam = ["quiz", "spell", "guess"].map((t) => fam[t].length ? `<h4>${NAMES[t]} (${fam[t].length})</h4>${fam[t].map((x, i) => { const gone = rm.has(Bank.nkey(t, x));
+          return `<div class="brow ${gone ? "removing" : ""}"><span style="flex:1">${fmt[t](x)}${gone ? ' <span class="tag">will be removed when you save</span>' : ""}</span><button class="ghost" data-act="q-famdel" data-type="${t}" data-val="${i}" title="${gone ? "Keep it" : "Remove"}">${gone ? "↶" : "✕"}</button></div>`; }).join("")}` : "").join("");
+        const famN = fam.quiz.length + fam.spell.length + fam.guess.length;
+        body = `<div class="perm-box ${pend.total ? "warn" : "ok"}">
+            <div class="row"><b style="font-size:1.15em">${pend.total ? `⚠️ ${pend.added ? `${pend.added} new question${pend.added === 1 ? " is" : "s are"} only on this TV` : ""}${pend.added && pend.removed ? " and " : ""}${pend.removed ? `${pend.removed} removal${pend.removed === 1 ? "" : "s"} not saved yet` : ""}` : "✅ Everything is saved permanently"}</b>
+              <span class="muted">${famN} saved for every device</span><span class="spacer"></span>
+              <button id="btnSavePerm" class="${pend.total ? "primary" : ""}" data-act="q-saveperm" ${QS.ghBusy ? "disabled" : ""}>${QS.ghBusy ? "⏳ Saving…" : "💾 Save permanently"}</button></div>
+            ${QS.ghMsg ? `<div class="fact">${QS.ghMsg}</div>` : ""}
+            <details ${!gh.token || QS.ghOpen || String(QS.ghMsg || "").startsWith("❌") ? "open" : ""}><summary data-act="q-ghtoggle">How saving permanently works ${gh.token ? '<span class="tag">GitHub connected ✔</span>' : ""}</summary>
+              <p class="muted">New questions start on this TV only (clearing the browser would lose them). <b>Save permanently</b> writes them into <code>questions/family.js</code> in your GitHub repo, so every phone, laptop and TV gets them for good (it takes a minute or two to show on other devices). Once a token is set, new questions are saved permanently by themselves as soon as you add them.</p>
+              <div class="ai-grid">
+                <label>GitHub repo <input type="text" data-gh="repo" value="${esc(gh.repo || "")}" placeholder="owner/name" autocomplete="off"/></label>
+                <label>GitHub token <input type="password" data-gh="token" value="${esc(gh.token || "")}" placeholder="github_pat_…" autocomplete="off"/></label>
+              </div>
+              <p class="hint">Make the token once on github.com: your photo → <b>Settings</b> → <b>Developer settings</b> → <b>Personal access tokens</b> → <b>Fine-grained tokens</b> → <b>Generate new token</b>. Repository access: <b>Only select repositories</b> → <b>${esc(gh.repo || "naija-games-night")}</b>. Permissions → Repository → <b>Contents: Read and write</b>. Pick an expiry (e.g. 1 year), generate, and paste it here. It's kept only on this TV and can only change that one repo.</p>
+              <p class="hint">No token? Press <button class="ghost sm" data-act="q-dlfam">⬇️ Download family.js</button>, then on github.com open your repo → <b>questions</b> folder → <b>Add file → Upload files</b> → drop <b>family.js</b> → <b>Commit changes</b>. Do that from a computer that has the file.</p>
+            </details></div>
+          ${listNew ? `<h3>🕒 Only on this TV (not permanent yet)</h3>${listNew}` : ""}
+          ${listFam ? `<h3>💾 Saved permanently</h3>${listFam}` : ""}
+          ${!listNew && !listFam ? `<div class="empty">You haven't added any questions yet. Use “Add your own”, “Prompt for any AI” or “Generate with AI”.</div>` : ""}
+          ${mine ? `<div class="row"><button class="ghost" data-act="q-export">⬇️ Download a backup (.json)</button>${listNew ? `<button class="ghost" data-act="q-clearall">Delete the unsaved ones</button>` : ""}</div>` : ""}`;
       }
       return `${header()}<div id="qpage" class="qpage">
         <div class="row"><h2 style="margin:0">📚 Questions</h2><span class="muted">Quiz ${total.quiz} · Spelling ${total.spell} · Guess ${total.guess}${mine ? ` (incl. ${mine} of yours)` : ""}</span><span class="spacer"></span>
           <button class="ghost" data-act="q-seen" title="Questions already played are kept for last. Reset that memory.">↺ Forget played questions</button></div>
         <div class="row">${tabs}</div>
         <div class="opts">${body}</div>
-        <div class="hint">Your questions are saved in this browser on this device. Use “Download my questions” to back them up, or send the file to whoever maintains the game so they can be added for everyone.</div>
+        <div class="hint">${pend.total ? `⚠️ ${pend.total} change${pend.total === 1 ? " is" : "s are"} only on this TV. Open <b>⭐ My questions</b> and press <b>💾 Save permanently</b>.` : "Your questions are saved permanently in your GitHub repo (questions/family.js), for every device."}</div>
         <div class="footer-bar"><button data-act="q-back">◀ Back</button></div></div>`;
     }
 
@@ -804,7 +884,7 @@
         if (!items.length) { QS.impMsg = "Nothing to add. Paste some questions first."; return render(true); }
         const r = Bank.addItems(items);
         QS.impMsg = `✅ Added <b>${r.added}</b> question${r.added === 1 ? "" : "s"}.` + (r.skipped.length ? ` Skipped ${r.skipped.length}: <span class="muted">${r.skipped.slice(0, 6).map(esc).join("; ")}${r.skipped.length > 6 ? "…" : ""}</span>` : "");
-        if (r.added) QS.imp = "";
+        if (r.added) { QS.imp = ""; savePermanently(true); }
         syncTopics();
       } catch (e) { QS.impMsg = "❌ Couldn't read that: " + esc(e.message || e) + ". Check the format (try an example)."; }
       render(true);
@@ -818,6 +898,20 @@
         guess: [{ answer: "Uncle Tunde", accept: ["tunde"], category: "Family Member", clues: ["He lives in Ibadan.", "He always brings suya.", "He's Daddy's younger brother."] }] }, null, 2),
     };
 
+    // 💾 Save permanently to GitHub. auto = called right after adding questions (only if a token is set).
+    async function savePermanently(auto) {
+      if (QS.ghBusy) return;
+      if (!Bank.pendingCount().total) { QS.ghMsg = "Nothing new to save. Everything is already permanent."; return render(true); }
+      if (!Bank.ghCfg().token) { if (!auto) { QS.ghMsg = "Paste a GitHub token below first (or use Download family.js)."; render(true); } return; }
+      QS.ghBusy = true; QS.ghMsg = "Saving to GitHub…"; render(true);
+      try {
+        const r = await Bank.saveToGitHub();
+        QS.ghMsg = `✅ Saved permanently${r.added ? `: ${r.added} added` : ""}${r.removed ? `${r.added ? "," : ":"} ${r.removed} removed` : ""}. ${r.total} family question${r.total === 1 ? "" : "s"} in total. Other devices get them within a few minutes.`;
+        if (auto) toast("💾 Saved permanently to GitHub");
+      } catch (e) { QS.ghMsg = "❌ Not saved permanently: " + esc(e.message || e) + " (They're still kept on this TV.)"; if (auto) toast("⚠️ Couldn't save to GitHub. See ⭐ My questions."); }
+      QS.ghBusy = false; syncTopics(); render(true);
+    }
+
     async function onQuestionsAction(act, b) {
       const ai = QS.ai;
       if (act === "q-tab") QS.tab = b.dataset.val;
@@ -825,8 +919,12 @@
       else if (act === "q-import") return doImport();
       else if (act === "q-example") { QS.imp = EXAMPLES[b.dataset.val]; QS.impMsg = "Example loaded. Edit it, then press “Add these questions”."; }
       else if (act === "q-del") { Bank.removeItem(b.dataset.type, Number(b.dataset.val)); }
+      else if (act === "q-famdel") { Bank.toggleRemove(b.dataset.type, Bank.family()[b.dataset.type][Number(b.dataset.val)]); }
+      else if (act === "q-dlfam") { Bank.downloadFamilyFile(); return; }
+      else if (act === "q-ghtoggle") { QS.ghOpen = !b.parentElement.open; } // remembered across redraws
+      else if (act === "q-saveperm") return savePermanently(false);
       else if (act === "q-export") { Bank.exportJson(); return; }
-      else if (act === "q-clearall") { if (!confirm("Delete ALL the questions you added? (Download a backup first!)")) return; Bank.clearCustom(); }
+      else if (act === "q-clearall") { if (!confirm("Delete the questions that are only on this TV (not saved permanently)?")) return; Bank.clearCustom(); }
       else if (act === "q-seen") { Bank.resetSeen(); H.used = {}; save(); toast("Done. All questions count as unplayed again."); return; }
       else if (act === "q-pick") { ai.picked[b.dataset.val] = b.checked; return; }
       else if (act === "q-prpick") { QS.pr.picked[b.dataset.val] = b.checked; return; }
@@ -850,14 +948,14 @@
         const pr = QS.pr, chosen = pr.results.filter((_, i) => pr.picked[i] !== false);
         const r = Bank.addItems(chosen, { topic: pr.topic.trim() || "AI Questions" });
         pr.msg = `✅ Added <b>${r.added}</b>.` + (r.skipped.length ? ` Skipped ${r.skipped.length} (${r.skipped.slice(0, 3).map(esc).join("; ")}).` : "") + " They're now in the game.";
-        pr.results = []; pr.picked = {}; pr.reply = ""; syncTopics();
+        pr.results = []; pr.picked = {}; pr.reply = ""; syncTopics(); if (r.added) savePermanently(true);
       }
       else if (act === "q-clearai") { ai.results = []; ai.picked = {}; ai.msg = ""; }
       else if (act === "q-addai") {
         const chosen = ai.results.filter((_, i) => ai.picked[i] !== false);
         const r = Bank.addItems(chosen, { topic: ai.topic || "AI Questions" });
         ai.msg = `✅ Added <b>${r.added}</b>.` + (r.skipped.length ? ` Skipped ${r.skipped.length} (${r.skipped.slice(0, 3).map(esc).join("; ")}).` : "") + " They're now in the game.";
-        ai.results = []; ai.picked = {}; syncTopics();
+        ai.results = []; ai.picked = {}; syncTopics(); if (r.added) savePermanently(true);
       } else if (act === "q-gen") {
         const cfg = Bank.aiCfg();
         if (!cfg.apiKey) { ai.msg = "Paste your Claude API key first."; return render(true); }
@@ -878,6 +976,8 @@
     $app.addEventListener("click", (e) => {
       const b = e.target.closest("[data-act]"); if (!b) return;
       const act = b.dataset.act, s = H.setup;
+      if (act === "info") return openInfo();
+      if (act === "info-close") { if (b.classList.contains("info-backdrop") && e.target !== b) return; return closeInfo(); } // clicks inside the box don't close it
       if (act.startsWith("q-")) return onQuestionsAction(act, b);
       switch (act) {
         case "mute": window.Sound && Sound.toggleMute(); break;
@@ -930,6 +1030,7 @@
       const t = e.target;
       if (t.id === "vol") window.Sound && Sound.setMusicVol(Number(t.value));
       if (t.id === "paperName") paperDraft = t.value;
+      if (t.dataset.gh) Bank.saveGhCfg({ [t.dataset.gh]: t.value.trim() });
       if (t.dataset.sc) { if (t.dataset.sc === "label") H.scoreEntry.label = t.value; else H.scoreEntry.vals[t.dataset.sc] = t.value; }
       if (t.dataset.qs) { // questions page fields: remember what's typed
         const [grp, k] = t.dataset.qs.split("."); if (k) qsGroup(grp)[k] = t.type === "checkbox" ? t.checked : t.type === "number" ? Number(t.value) : t.value;
@@ -944,6 +1045,7 @@
       if (t.dataset.rule) {
         const k = t.dataset.rule, ru = H.rules;
         if (k === "lastDouble") ru.lastDouble = t.checked;
+        else if (k === "streakOn") ru.streakOn = t.value === "any" ? "any" : "first";
         else if (k === "order") { const list = t.value.split(/[ ,]+/).map(Number).filter((n) => Number.isFinite(n)); if (list.length) ru.order = list; }
         else { const v = Number(t.value); if (Number.isFinite(v)) ru[k] = Math.round(v); }
         if (ru.mode === "speed" && ru.min > ru.max) ru.min = ru.max;
@@ -956,6 +1058,11 @@
     document.addEventListener("keydown", (e) => {
       usedKeys = true;
       const t = e.target, typing = (t.tagName === "INPUT" && !["checkbox", "file", "button"].includes(t.type)) || t.tagName === "TEXTAREA" || t.tagName === "SELECT";
+      if (infoOpen) { // rules overlay: Escape/Back closes; arrows scroll; other shortcuts wait
+        if (["Escape", "Backspace", "GoBack", "BrowserBack"].includes(e.key) && !typing) { e.preventDefault(); return closeInfo(); }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); document.querySelector(".info-modal")?.scrollBy(0, e.key === "ArrowDown" ? 120 : -120); }
+        return;
+      }
       if (t.id === "paperName" && e.key === "Enter") { e.preventDefault(); addPaperPlayer(t.value); paperDraft = ""; save(); render(true); document.getElementById("paperName")?.focus(); return; } // Enter: smaller team
       if (t.dataset?.sc && e.key === "Enter") { e.preventDefault(); return document.getElementById("scSave")?.click(); }
       if (["MediaTrackNext", "MediaFastForward", "PageDown"].includes(e.key) || (!typing && (e.key === "n" || e.key === "N"))) { e.preventDefault(); return advance(); }
@@ -1190,7 +1297,7 @@
           <h2>${v.correct ? "Correct! +" + v.points : v.answered ? "Not this time" + (v.points < 0 ? ` (${v.points})` : "") : "Time up!"}</h2>
           ${v.correct && v.place ? `<div>You were <b>${PL[v.place - 1] || v.place + "th"}</b> to get it right${v.place === 1 ? " ⚡" : ""}</div>` : ""}
           ${v.lastDouble ? `<div>✨ Double points question!</div>` : ""}
-          ${v.correct ? (v.streakBonus && v.streak >= v.streakAfter ? `<div>🔥 ${v.streak} in a row! (+${v.streakBonus} bonus)</div>` : "") : `<div>Answer: <b>${esc(v.correctText)}</b></div>`}
+          ${v.correct ? (v.streakBonus && v.streak >= v.streakAfter ? `<div>🔥 ${v.streak} in a row${v.streakOn === "any" ? "" : " in 1st place"}! (+${v.streakBonus} bonus)</div>` : "") : `<div>Answer: <b>${esc(v.correctText)}</b></div>`}
           <div class="muted">You're #${v.rank} with ${v.score} points</div></div>`;
       }
       if (v.screen === "final") {
