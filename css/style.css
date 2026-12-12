@@ -258,3 +258,36 @@ button.sm { padding: .25em .5em; font-size: .8em; }
 .perm-box code { background: rgba(0,0,0,.3); padding: 0 .3em; border-radius: 4px; }
 .brow.removing span { text-decoration: line-through; opacity: .6; }
 .brow.removing .tag { text-decoration: none; }
+
+/* ---- 🌍 Capital Clash */
+.geo-main { display: flex; flex-direction: column; gap: .9vw; }
+.geo-country { font-size: 4.2vw; font-weight: 900; text-align: center; letter-spacing: .02em; line-height: 1.05; text-shadow: 0 4px 24px rgba(0,0,0,.35); }
+.geo-q { font-size: 2vw !important; margin: 0 !important; }
+.geo-meta { text-align: center; color: rgba(255,255,255,.8); }
+.geo-meta s { color: #ff9aa8; margin: 0 .2em; }
+.geo-msg { text-align: center; font-weight: 700; min-height: 1.3em; color: #ffd76a; }
+.geo-win { text-align: center; font-size: 1.5em; font-weight: 800; }
+.turn { padding: .45em 1em; border-radius: 99px; font-weight: 800; font-size: 1.25em; background: rgba(255,255,255,.12); border: 3px solid rgba(255,255,255,.3); }
+.turn.teamA { border-color: var(--teamA); background: color-mix(in srgb, var(--teamA) 30%, transparent); }
+.turn.teamB { border-color: var(--teamB); background: color-mix(in srgb, var(--teamB) 30%, transparent); }
+.turn.steal { animation: pulse 1s ease-in-out infinite; color: #ffd76a; }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(11vw, 1fr)); gap: .7vw; }
+.slot { min-height: 4.6vw; border-radius: 12px; border: 3px dashed rgba(255,255,255,.25); display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 1.25em; padding: .3em; text-align: center; }
+.slot b { font-size: 1.1em; }
+.slot.got { border-style: solid; border-color: #7dffb1; background: rgba(60,220,130,.22); animation: pop .35s ease-out; }
+.slot.got.teamA { border-color: var(--teamA); background: color-mix(in srgb, var(--teamA) 28%, transparent); }
+.slot.got.teamB { border-color: var(--teamB); background: color-mix(in srgb, var(--teamB) 28%, transparent); }
+.slot span { font-size: .7em; opacity: .85; }
+@keyframes pop { 0% { transform: scale(.6); } 70% { transform: scale(1.08); } 100% { transform: scale(1); } }
+.strikes span { display: inline-block; font-weight: 900; font-size: 1.4em; color: rgba(255,255,255,.2); margin: 0 .1em; }
+.strikes span.on { color: #ff5c6c; text-shadow: 0 0 12px rgba(255,80,100,.7); }
+.geo-all { display: flex; flex-wrap: wrap; gap: .3em; margin-top: .4em; max-height: 22vh; overflow: auto; }
+.geo-all span { padding: .1em .5em; border-radius: 6px; background: rgba(255,255,255,.08); font-size: .9em; }
+.geo-all span.on { background: #1f8f4e; color: #fff; font-weight: 700; }
+.geo-input { display: flex; gap: .6em; align-items: center; flex-wrap: wrap; background: rgba(0,0,0,.2); padding: .6em; border-radius: 12px; }
+.geo-input input { flex: 1; min-width: 12em; font-size: 1.1em; }
+.geo-phone-country { margin: .1em 0; text-align: center; font-size: 2rem; }
+.geo-got { display: flex; flex-wrap: wrap; gap: .3em; justify-content: center; }
+.geo-got span { background: rgba(60,220,130,.25); padding: .15em .5em; border-radius: 6px; }
+.geo-got span.empty { background: rgba(255,255,255,.08); }
+.steal-tag { background: #ffd76a; color: #222; font-weight: 800; padding: .3em .6em; border-radius: 8px; text-align: center; animation: pulse 1s ease-in-out infinite; }

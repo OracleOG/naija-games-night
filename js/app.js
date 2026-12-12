@@ -36,6 +36,38 @@
       return lev(g, t) <= tol;
     });
   }
+  // ---- 🌍 geography answers: "Lagos State", "lagos", "Lagoss" and "Lagos" all match "Lagos".
+  // Lists use "Shown|Also accepted|…". Returns the index of the match, -1 for none, -2 if it could be several.
+  const GEO_STRIP = /\b(state|states|province|provinces|region|regions|county|department|prefecture|governorate|territory|territories|emirate|parish|canton|city|of|the|federal|capital|district|autonomous|community|republic)\b/g;
+  function geoKeys(str) {
+    const t = String(str || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/&/g, " and ")
+      .replace(/\bsaint\b|\bst\b\.?/g, " st ").replace(/[^a-z0-9 ]+/g, " ");
+    const full = t.replace(/\s+/g, ""), core = t.replace(GEO_STRIP, " ").replace(/\s+/g, "");
+    return { full, core: core || full };
+  }
+  const geoCache = new Map();
+  function geoMatch(list, input) {
+    const id = list.join("\n");
+    let ents = geoCache.get(id); if (!ents) { ents = list.map((e) => String(e).split("|").map(geoKeys)); geoCache.set(id, ents); }
+    const k = geoKeys(input); if (!k.full) return -1;
+    const exact = ents.findIndex((alts) => alts.some((a) => a.full === k.full)); if (exact >= 0) return exact;
+    const cores = ents.map((alts, i) => (alts.some((a) => a.core === k.core) ? i : -1)).filter((i) => i >= 0);
+    if (cores.length === 1) return cores[0];
+    if (cores.length > 1) return -2;
+    const tol = (n) => (n >= 9 ? 2 : n >= 5 ? 1 : 0);
+    let best = -1, bestD = 99, tie = false;
+    ents.forEach((alts, i) => alts.forEach((a) => { for (const [x, y] of [[k.full, a.full], [k.core, a.core]]) {
+      const d = lev(x, y); if (d > tol(y.length)) continue;
+      if (d < bestD) { bestD = d; best = i; tie = false; } else if (d === bestD && i !== best) tie = true;
+    } }));
+    return tie ? -2 : best;
+  }
+  const geoName = (str) => String(str || "").split("|")[0];
+  const GEO_ACTIVE = ["cap", "capSteal", "list", "listSteal"];
+  const GEO_DEF = { conts: ["AF", "EU", "AS", "NA", "SA", "OC"], fame: "known", per: 2, slots: 5, capTime: 20, listTime: 45, capPts: 200, stealPts: 100, slotPts: 100, sweep: 200 };
+  const CONT_ICON = { AF: "🌍", EU: "🏰", AS: "🏯", NA: "🗽", SA: "🌎", OC: "🏝️" };
+  const geoCountries = () => (window.GEO?.continents || []).flatMap((ct) => ct.countries.map((c) => ({ ...c, cont: ct.code, contName: ct.name })));
+
   // Optional TURN relay for phones on mobile data / strict routers:  ?turn=turn:host:3478&tu=user&tp=pass
   // (passed on to phones through the QR code). Most homes on one Wi-Fi don't need it.
   const NET_PARAMS = ["peer", "turn", "tu", "tp"];
@@ -70,6 +102,7 @@
     quiz: { name: "Quiz", icon: "❓", desc: "Multiple choice across topics. Faster answers = more points.", time: 20 },
     spell: { name: "Spelling Bee", icon: "🐝", desc: "The TV says a word. Type the correct spelling on your phone.", time: 40 },
     guess: { name: "Guess the Name", icon: "🕵🏾", desc: "Clues and letters appear one by one. Guess early for more points!", time: 45 },
+    geo: { name: "Capital Clash", icon: "🌍", desc: "Take turns: name a country's capital, then its states. Miss it and the others steal!", time: 20 },
   };
   const HOST_KEY = "naija-gn-host";
   const RULES_KEY = "naija-gn-rules";
@@ -98,7 +131,8 @@
     H.rules = { ...DEFAULT_RULES, ...(H.rules || {}) };
     H.used = { ...Bank.loadSeen(), ...(H.used || {}) };
     try { navigator.storage?.persist?.(); } catch (_) {} // ask the browser never to clear this TV's saved data
-    H.paused = false; H.history = H.history || []; H.scoreEntry = { label: "", vals: {} };
+    H.paused = false; H.history = H.history || [];
+    H.setup.geo = { ...GEO_DEF, ...(H.setup.geo || {}) }; H.scoreEntry = { label: "", vals: {} };
     const qsGroup = (g) => (g === "ai" ? QS.ai : g === "pr" ? QS.pr : QS);
     const QS = { tab: "add", pr: { type: "quiz", topic: "", count: 15, difficulty: "mixed", audience: "", extra: "", avoid: true, reply: "", msg: "", results: [], picked: {} }, imp: "", impMsg: "", ai: { type: "quiz", topic: "", difficulty: "mixed", count: 10, notes: "", busy: false, msg: "", results: [], picked: {} } };
     if (!H.code) H.code = Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join("");
@@ -162,6 +196,7 @@
       }
       const p = H.players[pid]; if (!p || conns[pid] !== conn) return;
       if (msg.t === "answer") return onAnswer(p, msg);
+      if (msg.t === "geo") { const R = G(); if (R && msg.gi === R.idx && msg.stage === R.stage) geoAnswer(msg.value, p.pid); return; }
       if (msg.t === "control" && p.role === "qm") return onControl(msg);
     }
 
@@ -233,6 +268,7 @@
     function startRound() {
       const s = H.setup;
       if (!playingPlayers().length) return toast("Nobody is playing yet. Scan the QR code with a phone, or add players without phones (📝).");
+      if (s.type === "geo") return geoStart();
       H.round = buildRound(s);
       if (!H.round.items.length) return toast("No questions available for that choice.");
       H.roundsPlayed++;
@@ -407,6 +443,12 @@
       if (!autoAt) clearInterval(cdTimer);
     }
     function togglePause() {
+      if (H.phase === "geo" && G()) {
+        const R = G();
+        if (!H.paused) { H.paused = true; R.pausedAt = now(); }
+        else { H.paused = false; if (R.pausedAt) { R.startedAt += now() - R.pausedAt; R.pausedAt = 0; } }
+        save(); render(true); sendViews(); return;
+      }
       if (H.phase !== "question" && H.phase !== "reveal") return;
       const R = H.round;
       if (!H.paused) {
@@ -422,6 +464,7 @@
     }
 
     function advance() {
+      if (H.phase === "geo") { if (H.paused) togglePause(); return geoAdvance(); }
       if (H.paused && H.round?.pausedAt) { H.round.startedAt += now() - H.round.pausedAt; H.round.pausedAt = 0; }
       H.paused = false;
       if (H.phase === "question") endQuestion();
@@ -432,6 +475,9 @@
     function onControl(msg) {
       if (msg.action === "next") advance();
       else if (msg.action === "pause") togglePause();
+      else if (msg.action === "geoans") geoAnswer(msg.value, msg.type || null); // quizmaster typed what a team said (type = who, in an open steal)
+      else if (msg.action === "geowrong") geoMiss();
+      else if (msg.action === "geopass") { if (H.phase === "geo") geoTimeUp(); }
       else if (msg.action === "mark" && H.players[msg.type]?.paper) { toggleMark(msg.type); save(); render(true); sendViews(); }
       else if (msg.action === "end") { clearInterval(tickTimer); clearTimeout(autoTimer); if (H.phase === "question") finalizeQuestion(); closeRound(); if (H.round) H.round.idx = H.round.items.length; save(); render(); sendViews(); }
       else if (msg.action === "lobby") { clearInterval(tickTimer); H.phase = "lobby"; save(); render(); sendViews(); }
@@ -441,6 +487,209 @@
         if (msg.type === "quiz" && !H.setup.topics.length) H.setup.topics = Bank.topics().map((t) => t.id);
         startRound();
       }
+    }
+
+    // ===================== 🌍 CAPITAL CLASH: world geography, played in turns =====================
+    // Each side (a team, or a player when not in teams) gets a country in turn:
+    //  1) 🏛️ name its capital (2 tries). Miss it → the other side may STEAL (1 try, fewer points).
+    //  2) 📍 name N of its states/regions (or, where we don't have them, other countries on its continent).
+    //     Each one fills a slot. 3 wrong guesses or time up → the other side steals the empty slots.
+    // In teams, every member gets the team's points, so the team average rises by exactly those points.
+    let geoDraft = "";
+    const G = () => (H.round && H.round.geo ? H.round : null);
+    const geoOther = (side) => (H.teamMode ? (side === "A" ? "B" : "A") : "*");
+    const geoSideName = (side) => (side === "*" ? "Everyone else" : H.teamMode ? H.teamNames[side] : H.players[side]?.name || "?");
+    const geoElapsed = () => { const R = G(); return ((R.pausedAt || now()) - R.startedAt) / 1000; };
+    function geoCanAnswer(p) {
+      const R = G(); if (!R || H.phase !== "geo" || !p || p.role === "qm" || !GEO_ACTIVE.includes(R.stage)) return false;
+      if (R.side === "*") return p.pid !== R.owner && !(R.stage === "capSteal" && R.triedBy[p.pid]);
+      return H.teamMode ? p.team === R.side : p.pid === R.side;
+    }
+    function geoAward(key, pts) { // key: team letter in teams, otherwise the player's id
+      const R = G(); const who = H.teamMode ? scoredPlayers().filter((p) => p.team === key) : [H.players[key]].filter(Boolean);
+      for (const p of who) { p.score += pts; R.totals[p.pid] = (R.totals[p.pid] || 0) + pts; }
+    }
+    function geoTarget(c) {
+      const slots = H.setup.geo.slots;
+      if (c.divisions) {
+        const list = c.divisions.list, need = Math.min(slots, list.length), nm = geoName(c.name);
+        return { list, need, what: c.divisions.label, about: c.divisions.about || "", prompt: need >= list.length ? `Name all ${list.length} ${c.divisions.label} of ${nm}` : `Name ${need} ${c.divisions.label} of ${nm}` };
+      }
+      const others = geoCountries().filter((x) => x.code !== c.code && (x.cont === c.cont || (x.alsoIn || []).includes(c.cont)));
+      const need = Math.min(slots, others.length);
+      return { list: others.map((x) => x.name), need, what: `countries in ${c.contName}`, about: "", prompt: `Name ${need} other countries in ${c.contName}` };
+    }
+    function geoPool() { const g = H.setup.geo; return geoCountries().filter((c) => !c.skip && g.conts.includes(c.cont) && (g.fame === "all" || c.tier === 1)); }
+    function geoStart() {
+      const g = H.setup.geo;
+      const sides = H.teamMode ? shuffle(["A", "B"]) : shuffle(playingPlayers().map((p) => p.pid));
+      if (H.teamMode && sides.some((t) => !playingPlayers().some((p) => p.team === t))) return toast("Both teams need at least one player.");
+      const pool = geoPool(); if (!pool.length) return toast("No countries match. Pick more continents.");
+      const k = (c) => "c:" + c.code, used = H.used;
+      // never-played first (mostly ones with states/regions: that's the fun part), then the longest-ago played
+      const fresh = pool.filter((c) => !used[k(c)]).map((c) => [c, (c.divisions ? 0 : 1) + Math.random() * 1.3]).sort((a, b) => a[1] - b[1]).map((x) => x[0]);
+      const old = shuffle(pool.filter((c) => used[k(c)])).sort((a, b) => used[k(a)] - used[k(b)]);
+      const items = fresh.concat(old).slice(0, Math.min(pool.length, g.per * sides.length));
+      clearTimeout(autoTimer); geoDraft = "";
+      H.round = { type: "geo", geo: true, items, idx: -1, sides, totals: {}, stage: null };
+      H.roundsPlayed++; H.paused = false;
+      geoNextCountry();
+    }
+    function geoNextCountry() {
+      const R = G(); clearTimeout(autoTimer);
+      R.idx++;
+      if (R.idx >= R.items.length) { clearInterval(tickTimer); closeRound(); sfx("fanfare"); save(); render(); sendViews(); return; }
+      const c = R.items[R.idx]; H.used["c:" + c.code] = now();
+      Object.assign(R, { owner: R.sides[R.idx % R.sides.length], capBy: null, log: [], board: null });
+      H.phase = "geo"; sfx("go"); geoStage("cap", R.owner);
+    }
+    function geoStage(stage, side) {
+      const R = G(), g = H.setup.geo, auto = H.setup.autoNext;
+      Object.assign(R, { stage, side, startedAt: now(), pausedAt: 0, tries: stage === "cap" ? 2 : 1, triedBy: {}, strikes: 0, msg: "", lastTick: 0 });
+      if (stage === "cap" || stage === "list") R.log = [];
+      if (stage === "list") R.board = { ...geoTarget(R.items[R.idx]), got: [] };
+      R.time = stage === "cap" ? g.capTime : stage === "capSteal" ? Math.max(8, Math.round(g.capTime * 0.6)) : stage === "list" ? g.listTime
+        : stage === "listSteal" ? Math.max(15, Math.round(g.listTime * 0.6)) : auto ? (stage === "listReveal" ? Math.max(12, auto) : Math.max(5, auto)) : 0;
+      if (stage === "capSteal" || stage === "listSteal") sfx("streak");
+      H.paused = false; geoDraft = ""; save(); render(true); sendViews();
+      clearInterval(tickTimer); tickTimer = setInterval(geoTick, 250);
+    }
+    function geoTick() {
+      const R = G(); if (H.phase !== "geo" || !R) { clearInterval(tickTimer); return; }
+      if (H.paused || !R.time) return;
+      const left = Math.max(0, R.time - geoElapsed());
+      const num = document.getElementById("tnum"), ring = document.getElementById("tring"), cd = document.getElementById("autoCount");
+      if (num) num.textContent = Math.ceil(left);
+      if (ring) ring.style.strokeDashoffset = 283 * (1 - left / R.time);
+      if (cd && !GEO_ACTIVE.includes(R.stage)) cd.textContent = `Next in ${Math.ceil(left)}s`;
+      if (GEO_ACTIVE.includes(R.stage) && left <= 5 && left > 0 && Math.ceil(left) !== R.lastTick) { R.lastTick = Math.ceil(left); sfx("tick"); }
+      if (left <= 0) geoTimeUp();
+    }
+    const geoCanSteal = () => H.teamMode || playingPlayers().length > 1;
+    function geoCapFail() { const R = G(); if (geoCanSteal()) geoStage("capSteal", geoOther(R.owner)); else geoStage("capReveal", null); }
+    function geoListFail() { const R = G(); if (R.board.got.length < R.board.need && geoCanSteal()) geoStage("listSteal", geoOther(R.owner)); else geoStage("listReveal", null); }
+    function geoTimeUp() {
+      const R = G(); if (!R) return;
+      if (GEO_ACTIVE.includes(R.stage)) sfx("timeup");
+      if (R.stage === "cap") return geoCapFail();
+      if (R.stage === "capSteal") return geoStage("capReveal", null);
+      if (R.stage === "list") return geoListFail();
+      if (R.stage === "listSteal") return geoStage("listReveal", null);
+      return geoAdvance();
+    }
+    function geoAdvance() {
+      const R = G(); if (!R) return;
+      if (R.stage === "capReveal") return geoStage("list", R.owner);
+      if (R.stage === "listReveal") return geoNextCountry();
+      return geoTimeUp(); // pressing Next during a turn = time's up
+    }
+    const geoRefresh = () => { save(); render(true); sendViews(); };
+    // value typed on a phone (pid = that player) or on the TV / quizmaster phone (pid = chosen player, or none = the side on turn)
+    function geoAnswer(value, pid) {
+      const R = G(); if (H.phase !== "geo" || !R || !GEO_ACTIVE.includes(R.stage) || H.paused) return;
+      const v = String(value || "").trim().slice(0, 60); if (!v) return;
+      const p = pid ? H.players[pid] : null;
+      if (pid && !geoCanAnswer(p)) return;
+      const key = R.side === "*" ? p?.pid : R.side; if (!key) return; // an open steal needs to know who answered
+      const by = p ? p.name : geoSideName(key), c = R.items[R.idx], g = H.setup.geo;
+      if (R.stage === "cap" || R.stage === "capSteal") {
+        if (geoMatch([c.capital], v) === 0) {
+          const pts = R.stage === "cap" ? g.capPts : g.stealPts;
+          geoAward(key, pts); R.capBy = { side: key, name: by, pts, steal: R.stage === "capSteal" };
+          sfx("correct"); return geoStage("capReveal", null);
+        }
+        R.log.push({ wrong: v, by }); sfx("wrong");
+        if (R.side === "*") { R.triedBy[p.pid] = true; if (!playingPlayers().some(geoCanAnswer)) return geoStage("capReveal", null); }
+        else if (--R.tries <= 0) return R.stage === "cap" ? geoCapFail() : geoStage("capReveal", null);
+        R.msg = `❌ “${v}” is not the capital`; return geoRefresh();
+      }
+      const B = R.board, i = geoMatch(B.list, v);
+      if (i === -2) { R.msg = `🤔 “${v}”: could be more than one. Be more specific.`; return geoRefresh(); }
+      if (i >= 0 && B.got.some((x) => x.i === i)) { R.msg = `↩️ ${geoName(B.list[i])} was already named`; return geoRefresh(); }
+      if (i < 0) {
+        R.strikes++; R.log.push({ wrong: v, by }); sfx("wrong"); R.msg = `❌ “${v}” isn't one of them`;
+        if (R.strikes >= 3) return R.stage === "list" ? geoListFail() : geoStage("listReveal", null);
+        return geoRefresh();
+      }
+      B.got.push({ i, side: key, name: by, steal: R.stage === "listSteal" });
+      geoAward(key, g.slotPts); sfx("correct");
+      R.msg = `✅ ${geoName(B.list[i])}! +${g.slotPts} ${by}`;
+      if (B.got.length >= B.need) {
+        if (R.stage === "list" && g.sweep) { geoAward(R.owner, g.sweep); B.sweep = true; sfx("fanfare"); }
+        return geoStage("listReveal", null);
+      }
+      geoRefresh();
+    }
+    function geoMiss() { // "✗ Wrong": they said a wrong answer out loud
+      const R = G(); if (H.phase !== "geo" || !R || !GEO_ACTIVE.includes(R.stage) || H.paused) return;
+      R.log.push({ wrong: "✗", by: "" }); sfx("wrong"); R.msg = "❌ Wrong";
+      if (R.stage === "cap") { if (--R.tries <= 0) return geoCapFail(); }
+      else if (R.stage === "capSteal") return geoStage("capReveal", null);
+      else if (++R.strikes >= 3) return R.stage === "list" ? geoListFail() : geoStage("listReveal", null);
+      geoRefresh();
+    }
+
+    function geoSetupHtml(tg) {
+      const g = H.setup.geo, CT = window.GEO?.continents || [], pool = geoPool();
+      const withDiv = pool.filter((c) => c.divisions).length, sides = H.teamMode ? 2 : Math.max(1, playingPlayers().length);
+      const num = (k, w = 5) => `<input type="number" class="num" data-geo="${k}" value="${g[k]}" min="0" style="width:${w}em" />`;
+      return `<div class="fact">${H.teamMode ? `👥 <b>${esc(H.teamNames.A)}</b> vs <b>${esc(H.teamNames.B)}</b> take turns.` : `👤 Players take turns. (Turn on <b>Teams</b> in the lobby for Team A vs Team B.)`}
+          Each turn: <b>name the capital</b>, then <b>name the states/regions</b>. Miss, and the other ${H.teamMode ? "team" : "players"} can <b>steal</b>! <button class="ghost sm" data-act="info">ℹ️ Full rules</button></div>
+        <h4>Continents <span class="muted">(${pool.length} countries · ${withDiv} with states/regions)</span></h4><div class="toggle-grid">
+          <button id="geocont-all" class="${g.conts.length === CT.length ? "on" : ""}" data-act="geocontall">🌐 Whole world</button>
+          ${CT.map((ct) => `<button id="geocont-${ct.code}" class="${g.conts.includes(ct.code) ? "on" : ""}" data-act="geocont" data-val="${ct.code}">${CONT_ICON[ct.code] || ""} ${esc(ct.name)}</button>`).join("")}</div>
+        <div class="row" style="gap:3vw;flex-wrap:wrap;align-items:flex-start">
+          <div><h4>Countries</h4><div class="toggle-grid">${tg("geofame", "known", g.fame, "⭐ Well-known")}${tg("geofame", "all", g.fame, "🗺️ All 192")}</div></div>
+          <div><h4>Countries per ${H.teamMode ? "team" : "player"}</h4><div class="toggle-grid">${[1, 2, 3, 4].map((n) => tg("geoper", n, g.per, n)).join("")}</div><div class="hint">${g.per * sides} countries in all</div></div>
+          <div><h4>States to name</h4><div class="toggle-grid">${[3, 5, 8].map((n) => tg("geoslots", n, g.slots, n)).join("")}</div></div>
+          <div><h4>Seconds: capital / states</h4><div class="toggle-grid">${[[15, 30], [20, 45], [30, 60]].map(([a, b]) => `<button id="geotime-${a}" class="${g.capTime === a && g.listTime === b ? "on" : ""}" data-act="geotime" data-val="${a}">${a}s / ${b}s</button>`).join("")}</div></div>
+          <div><h4>Next question</h4><div class="toggle-grid">${[5, 8, 12, 0].map((n) => tg("auto", n, H.setup.autoNext, n ? `Auto ${n}s` : "Manual")).join("")}</div></div></div>
+        <hr class="sep"/><h4>⚖️ Points <span class="muted">— you decide</span> <button id="btnInfo2" class="ghost sm" data-act="info">ℹ️ Explain the rules</button></h4>
+        <div class="rules-row"><label>Capital ${num("capPts")}</label><label>Stolen capital ${num("stealPts")}</label><label>Each state / region ${num("slotPts")}</label><label>Fill every slot yourselves (bonus) ${num("sweep")}</label></div>`;
+    }
+
+    function renderGeo() {
+      const R = G(), c = R.items[R.idx], g = H.setup.geo, active = GEO_ACTIVE.includes(R.stage), nm = geoName(c.name);
+      const tcls = (k) => (H.teamMode && k && k !== "*" ? "team" + k : "");
+      const steal = R.stage === "capSteal" || R.stage === "listSteal";
+      const turn = steal ? `<div class="turn steal ${tcls(R.side)}">🔥 STEAL! ${esc(geoSideName(R.side))}${R.side === "*" ? ": first right answer wins" : ""}</div>`
+        : active ? `<div class="turn ${tcls(R.side)}">👉 ${esc(geoSideName(R.side))}'s turn</div>` : `<div class="turn ${tcls(R.owner)}">${esc(geoSideName(R.owner))}'s country</div>`;
+      const left = R.time ? Math.max(0, R.time - geoElapsed()) : 0;
+      const top = `<div class="q-top">${active && R.time ? timerHtml(left, R.time) : ""}<div><div style="font-weight:800;font-size:1.2em">🌍 Capital Clash · Country ${R.idx + 1} / ${R.items.length}</div>
+        <div class="muted">${CONT_ICON[c.cont] || ""} ${esc(c.contName)}</div></div><span class="spacer"></span>${turn}</div>`;
+      let body = `<div class="geo-country">${esc(nm)}</div>`;
+      const wrongs = R.log.filter((l) => l.wrong && l.wrong !== "✗").map((l) => `<s>${esc(l.wrong)}</s>`).join(" ");
+      if (R.stage === "cap" || R.stage === "capSteal") {
+        body += `<div class="question-text geo-q">🏛️ What is the capital of ${esc(nm)}?</div>
+          <div class="geo-meta">${R.side === "*" ? "One guess each" : `${R.tries} ${R.tries === 1 ? "guess" : "guesses"} left`} · ${R.stage === "cap" ? g.capPts : g.stealPts} points${wrongs ? ` · ${wrongs}` : ""}</div>`;
+      } else if (R.stage === "capReveal") {
+        body += `<div class="muted" style="text-align:center">The capital of ${esc(nm)} is</div><div class="answer-big">🏛️ ${esc(geoName(c.capital))}</div>
+          ${R.capBy ? `<div class="geo-win">${R.capBy.steal ? "🔥 Stolen by" : "✅"} ${esc(R.capBy.name)} <b>+${R.capBy.pts}</b></div>` : `<div class="geo-win muted">Nobody got it this time.</div>`}
+          ${c.note ? `<div class="fact">💡 ${esc(c.note)}</div>` : ""}`;
+      } else {
+        const B = R.board;
+        const slots = Array.from({ length: B.need }, (_, k) => { const x = B.got[k];
+          return x ? `<div class="slot got ${tcls(H.teamMode ? x.side : "")}"><b>${esc(geoName(B.list[x.i]))}</b><span>${x.steal ? "🔥 " : ""}${esc(x.name)}</span></div>` : `<div class="slot"><b>${k + 1}</b></div>`; }).join("");
+        body += `<div class="question-text geo-q">📍 ${esc(B.prompt)}</div><div class="slots">${slots}</div>`;
+        if (active) body += `<div class="geo-meta"><span class="strikes">${[0, 1, 2].map((k) => `<span class="${k < R.strikes ? "on" : ""}">✗</span>`).join("")}</span>
+            3 wrong = turn over · +${g.slotPts} each${R.stage === "list" && g.sweep ? ` · fill them all for a +${g.sweep} bonus` : ""}${wrongs ? ` · ${wrongs}` : ""}</div>`;
+        else {
+          const named = new Set(B.got.map((x) => x.i));
+          body += `${B.sweep ? `<div class="geo-win">🧹 Clean sweep! ${esc(geoSideName(R.owner))} <b>+${g.sweep}</b></div>` : ""}
+            <div class="fact"><b>All ${B.list.length} ${esc(B.what)}${B.about ? ` (${esc(B.about)})` : ""}</b><div class="geo-all">${B.list.map((x, k) => `<span class="${named.has(k) ? "on" : ""}">${esc(geoName(x))}</span>`).join("")}</div></div>`;
+        }
+      }
+      if (R.msg && active) body += `<div class="geo-msg">${esc(R.msg)}</div>`;
+      const eligible = R.side === "*" ? playingPlayers().filter(geoCanAnswer) : [];
+      const box = active ? `<div class="geo-input"><input type="text" id="gin" placeholder="Type what they said…" value="${esc(geoDraft)}" autocomplete="off" spellcheck="false" />
+          ${eligible.length ? `<select id="gfor" title="Who said it?">${eligible.map((p) => `<option value="${esc(p.pid)}">${esc(p.name)}</option>`).join("")}</select>` : ""}
+          <button id="gCheck" class="primary" data-act="geo-check">✔ Check</button><button id="gWrong" data-act="geo-wrong" title="They said a wrong answer out loud">✗ Wrong</button><button id="gPass" class="ghost" data-act="geo-pass">⏭ Time's up</button></div>` : "";
+      return `${header()}${top}<div class="reveal-grid"><div class="geo-main">${body}${box}</div><div class="board"><h3>🏆 Scores</h3>${boardHtml(8, null)}</div></div>
+        ${H.paused ? `<div class="paused-banner">⏸ Paused. The timer is stopped.</div>` : ""}
+        <div class="footer-bar"><span class="autocount" id="autoCount">${!active && !R.time ? "Press Next when ready" : ""}</span><span class="spacer"></span>
+          <button id="btnPause" data-act="pause" class="${H.paused ? "primary" : "ghost"}">${H.paused ? "▶ Resume" : "⏸ Pause"}</button>
+          <button id="btnEnd" data-act="endround" class="ghost">End round</button>
+          ${active ? "" : `<button id="btnNext" class="primary" data-act="next" style="font-size:1.3em">${R.stage === "capReveal" ? "Name the states ▶" : R.idx + 1 >= R.items.length ? "See results 🏆" : "Next country ▶"}</button>`}</div>`;
     }
 
     // ---- what each phone sees
@@ -455,9 +704,25 @@
           qm.isSpell = item.kind === "spell";
           qm.progress = `Question ${R.idx + 1} of ${R.items.length}`;
         }
+        if (H.phase === "geo" && G()) { // quizmaster: sees the answer, can type what a team says out loud
+          const R = G(), c = R.items[R.idx], active = GEO_ACTIVE.includes(R.stage);
+          qm.secret = R.stage.startsWith("cap") ? `Capital: ${geoName(c.capital)}` : R.board ? `${R.board.list.length} ${R.board.what}, e.g. ${R.board.list.map(geoName).slice(0, 10).join(", ")}…` : "";
+          qm.progress = `Country ${R.idx + 1} of ${R.items.length}: ${geoName(c.name)}`;
+          qm.geo = { gi: R.idx, stage: R.stage, active, turn: geoSideName(R.side), msg: R.msg || "", who: R.side === "*" ? playingPlayers().filter(geoCanAnswer).map((p) => ({ pid: p.pid, name: p.name })) : [] };
+        }
         if (item && H.phase === "reveal" && paperPlayers().length) // let the quizmaster mark paper players from the sofa
           qm.marks = paperPlayers().map((p) => ({ pid: p.pid, name: p.name, avatar: p.avatar, st: (R.marks || []).includes(p.pid) ? "✓" + (R.places?.[p.pid] || "") : (R.xs || []).includes(p.pid) ? "✗" : "" }));
         return qm;
+      }
+      if (H.phase === "geo" && G()) {
+        const c = R.items[R.idx], st = R.stage, B = R.board;
+        const v = { ...base, screen: "geo", gi: R.idx, total: R.items.length, stage: st, country: geoName(c.name), cont: c.contName,
+          turn: geoSideName(R.side), owner: geoSideName(R.owner), steal: st === "capSteal" || st === "listSteal", mine: H.teamMode ? p.team === R.side : p.pid === R.side,
+          can: geoCanAnswer(p), msg: R.msg || "", tries: R.tries, strikes: R.strikes, open: R.side === "*",
+          prompt: st.startsWith("cap") ? `What is the capital of ${geoName(c.name)}?` : B?.prompt || "", got: B ? B.got.map((x) => geoName(B.list[x.i])) : [], need: B?.need || 0 };
+        if (st === "capReveal") Object.assign(v, { answer: geoName(c.capital), capBy: R.capBy ? `${R.capBy.name} +${R.capBy.pts}` : "", note: c.note || "" });
+        if (st === "listReveal") Object.assign(v, { rest: B.list.map(geoName).filter((_, k) => !B.got.some((x) => x.i === k)), what: B.what, sweep: !!B.sweep });
+        return v;
       }
       if (H.phase === "question" && item) {
         const a = R.answers[pid];
@@ -481,7 +746,7 @@
     let infoOpen = false, infoPaused = false;
     function openInfo() {
       infoOpen = true;
-      if ((H.phase === "question" || H.phase === "reveal") && !H.paused) { togglePause(); infoPaused = true; } // freeze the game while reading
+      if ((H.phase === "question" || H.phase === "reveal" || H.phase === "geo") && !H.paused) { togglePause(); infoPaused = true; } // freeze the game while reading
       render(true); document.getElementById("infoClose")?.focus();
     }
     function closeInfo() {
@@ -516,6 +781,10 @@
           <p><b>❓ Quiz:</b> 4 options, one is right. Tap your answer on your phone. Your first tap is final.</p>
           <p><b>🐝 Spelling Bee:</b> the TV says the word, its meaning and a sentence (🔁 repeats it). Spell it on your phone. <b>One try</b>, and the spelling must be exact. Capitals don't matter.</p>
           <p><b>🕵🏾 Guess the Name:</b> a new clue appears every ${Math.round(T / 4)}–${Math.round(T / 3)} seconds and letters are slowly revealed. You get <b>3 tries</b>. Small typos are forgiven (1 letter on names of 5+ letters, 2 on 9+), and nicknames like “Fela” count. Guessing earlier, from fewer clues, scores more.</p>
+          <p><b>🌍 Capital Clash</b> (turns, best in teams): each ${H.teamMode ? "team" : "player"} gets a country in turn.
+            <b>1)</b> Name its <b>capital</b> in ${s.geo.capTime}s with 2 tries: <b>+${s.geo.capPts}</b>. Miss, and the ${H.teamMode ? "other team" : "other players"} can <b>steal</b> it (one try, ${Math.max(8, Math.round(s.geo.capTime * 0.6))}s): <b>+${s.geo.stealPts}</b>.
+            <b>2)</b> Name <b>${s.geo.slots} of its states/regions</b> in ${s.geo.listTime}s, one at a time: <b>+${s.geo.slotPts}</b> each${s.geo.sweep ? `, and <b>+${s.geo.sweep}</b> for filling every slot yourselves` : ""}. Three wrong answers or time up, and the others steal the empty slots (+${s.geo.slotPts} each, ${Math.max(15, Math.round(s.geo.listTime * 0.6))}s, 3 strikes).
+            Countries we don't have states for ask you to name other countries on the same continent instead. Spelling can be a little off, and "Lagos State" or "Lagos" both count; very short names must be exact. ${H.teamMode ? "Every team member gets the team's points." : "In a steal, the first right answer wins."} Type answers on phones, or on the TV / quizmaster's phone for people without one.</p>
           <p><b>⏱ Time:</b> each question has ${T} seconds (change it on this screen). It ends early when everyone with a phone has answered.</p>
         </section>
         <section><h3>⚖️ Scoring (your current rules)</h3>
@@ -574,6 +843,7 @@
     function musicFor() {
       if (H.phase === "question") { const it = H.round?.items[H.round.idx]; return it?.kind === "spell" ? "silent" : "think"; }
       if (H.phase === "final") return "party";
+      if (H.phase === "geo") return GEO_ACTIVE.includes(H.round?.stage) ? "think" : "lobby";
       return "lobby";
     }
     function render(force) {
@@ -588,6 +858,7 @@
       else if (H.phase === "final") html = renderFinal();
       else if (H.phase === "questions") html = renderQuestions();
       else if (H.phase === "scores") html = renderScores();
+      else if (H.phase === "geo") html = renderGeo();
       const focusId = document.activeElement?.id;
       $app.innerHTML = `<div class="tv">${html}</div>${infoOpen ? rulesInfoHtml() : ""}`;
       if (H.phase === "lobby") drawQr();
@@ -650,6 +921,8 @@
       const cards = Object.entries(GAME_TYPES).map(([k, g]) => `<button id="gt-${k}" class="game-card ${s.type === k ? "sel" : ""}" data-act="type" data-type="${k}"><span class="gi">${g.icon}</span><h3>${g.name}</h3><span class="muted">${g.desc}</span></button>`).join("");
       const tg = (act, val, cur, label) => `<button id="${act}-${val}" class="${String(cur) === String(val) ? "on" : ""}" data-act="${act}" data-val="${val}">${label}</button>`;
       let opts = "";
+      if (s.type === "geo") opts = geoSetupHtml(tg);
+      else {
       if (s.type === "quiz") {
         const TOPICS = Bank.topics(); const all = TOPICS.every((t) => s.topics.includes(t.id));
         opts += `<h4>Topics <span class="muted">(${s.topics.length} selected)</span></h4><div class="toggle-grid">
@@ -674,6 +947,7 @@
             <select data-rule="streakOn"><option value="first" ${ru.streakOn !== "any" ? "selected" : ""}>being 1st</option><option value="any" ${ru.streakOn === "any" ? "selected" : ""}>getting it right (any place)</option></select></label>
           <label class="chk"><input type="checkbox" data-rule="lastDouble" ${ru.lastDouble ? "checked" : ""}/> Double points on the last question</label>
         </div>`;
+      }
       return `${header()}<h2 style="margin:0">Choose the next game ${H.roundsPlayed ? `<span class="muted">(round ${H.roundsPlayed + 1} — scores carry over)</span>` : ""}</h2>
         <div class="setup">${cards}</div><div class="opts">${opts}</div>
         <div class="footer-bar"><button id="btnBack" data-act="lobby">◀ Lobby</button><button id="btnQs2" data-act="questions" class="ghost">📚 Add / generate questions</button><span class="spacer"></span>
@@ -1018,6 +1292,15 @@
         case "count": s.count = Number(b.dataset.val); break;
         case "time": s.time = Number(b.dataset.val); break;
         case "auto": s.autoNext = Number(b.dataset.val); break;
+        case "geocont": { const g = s.geo, v = b.dataset.val; g.conts = g.conts.includes(v) ? (g.conts.length > 1 ? g.conts.filter((x) => x !== v) : g.conts) : [...g.conts, v]; break; }
+        case "geocontall": s.geo.conts = GEO_DEF.conts.slice(); break;
+        case "geofame": s.geo.fame = b.dataset.val; break;
+        case "geoper": s.geo.per = Number(b.dataset.val); break;
+        case "geoslots": s.geo.slots = Number(b.dataset.val); break;
+        case "geotime": s.geo.capTime = Number(b.dataset.val); s.geo.listTime = { 15: 30, 20: 45, 30: 60 }[b.dataset.val] || 45; break;
+        case "geo-check": { const inp = document.getElementById("gin"), who = document.getElementById("gfor"); const v = inp?.value || ""; geoDraft = ""; geoAnswer(v, who ? who.value : null); document.getElementById("gin")?.focus(); return; }
+        case "geo-wrong": geoMiss(); return;
+        case "geo-pass": geoTimeUp(); return;
         case "start": startRound(); return;
         case "pause": togglePause(); return;
         case "next": advance(); return;
@@ -1030,6 +1313,7 @@
       const t = e.target;
       if (t.id === "vol") window.Sound && Sound.setMusicVol(Number(t.value));
       if (t.id === "paperName") paperDraft = t.value;
+      if (t.id === "gin") geoDraft = t.value;
       if (t.dataset.gh) Bank.saveGhCfg({ [t.dataset.gh]: t.value.trim() });
       if (t.dataset.sc) { if (t.dataset.sc === "label") H.scoreEntry.label = t.value; else H.scoreEntry.vals[t.dataset.sc] = t.value; }
       if (t.dataset.qs) { // questions page fields: remember what's typed
@@ -1042,6 +1326,7 @@
       const t = e.target;
       if (t.id === "songFile" && t.files[0]) { window.Sound && Sound.useCustomSong(t.files[0]); render(true); }
       if (t.id === "impFile" && t.files[0]) { t.files[0].text().then((txt) => { QS.imp = txt; doImport(); }); }
+      if (t.dataset.geo) { const v = Math.round(Number(t.value)); if (Number.isFinite(v) && v >= 0) H.setup.geo[t.dataset.geo] = v; save(); render(true); }
       if (t.dataset.rule) {
         const k = t.dataset.rule, ru = H.rules;
         if (k === "lastDouble") ru.lastDouble = t.checked;
@@ -1064,6 +1349,7 @@
         return;
       }
       if (t.id === "paperName" && e.key === "Enter") { e.preventDefault(); addPaperPlayer(t.value); paperDraft = ""; save(); render(true); document.getElementById("paperName")?.focus(); return; } // Enter: smaller team
+      if (t.id === "gin" && e.key === "Enter") { e.preventDefault(); return document.getElementById("gCheck")?.click(); }
       if (t.dataset?.sc && e.key === "Enter") { e.preventDefault(); return document.getElementById("scSave")?.click(); }
       if (["MediaTrackNext", "MediaFastForward", "PageDown"].includes(e.key) || (!typing && (e.key === "n" || e.key === "N"))) { e.preventDefault(); return advance(); }
       if (["MediaPlayPause", "MediaPause", "MediaPlay", "Pause"].includes(e.key) || (!typing && (e.key === "p" || e.key === "P"))) { e.preventDefault(); return togglePause(); }
@@ -1097,6 +1383,7 @@
     window.addEventListener("beforeunload", save);
     window.__host = H; // handy for debugging
     if (H.phase === "question") { finalizeQuestion(); H.phase = "reveal"; } // a running timer can't be resumed cleanly
+    if (H.phase === "geo" && G()) { H.paused = true; G().pausedAt = G().pausedAt || now(); tickTimer = setInterval(geoTick, 250); } // resume paused
     save(); render();
   }
 
@@ -1193,7 +1480,8 @@
       if (isOpen()) { try { conn.send(msg); } catch (_) {} }
       else toast("Connection blip. Your answer will be sent when it's back.");
     }
-    function sendCtl(action, type) { if (isOpen()) conn.send({ t: "control", pid: me.pid, action, type }); else toast("Not connected. Reconnecting…"); }
+    function sendCtl(action, type, value) { if (isOpen()) conn.send({ t: "control", pid: me.pid, action, type, value }); else toast("Not connected. Reconnecting…"); }
+    function sendGeo(value) { if (isOpen()) conn.send({ t: "geo", pid: me.pid, gi: view.gi, stage: view.stage, value }); else toast("Connection blip. Try again in a second."); }
 
     // ---- join screen
     function joinForm() {
@@ -1235,7 +1523,8 @@
       if (v.screen === "mcq" || v.screen === "spell") return `${v.screen}:${v.qn}:${v.done ? "done" : "open"}:${useNativeKb}`;
       if (v.screen === "guess") return `guess:${v.qn}:${v.done ? "done" : "open"}`;
       if (v.screen === "result") return `result:${v.qn}:${v.points}:${v.rank}`;
-      if (v.screen === "qm") return `qm:${v.phase}:${v.paused}:${v.secret || ""}:${v.progress || ""}:${(v.marks || []).map((m) => m.pid + m.st).join()}`;
+      if (v.screen === "qm") return `qm:${v.phase}:${v.paused}:${v.secret || ""}:${v.progress || ""}:${(v.marks || []).map((m) => m.pid + m.st).join()}:${v.geo ? `${v.geo.gi}:${v.geo.stage}:${v.geo.who.map((w) => w.pid).join()}` : ""}`;
+      if (v.screen === "geo") return `geo:${v.gi}:${v.stage}:${v.can}:${v.paused}`;
       return `${v.screen}:${v.score}:${v.rank}:${v.teamName || ""}`;
     }
 
@@ -1254,12 +1543,20 @@
 
     function patchInPlace(v) {
       if (!v) return;
+      if (v.screen === "geo" || (v.screen === "qm" && v.geo)) { // only the board / status lines change; the typing box is left alone
+        const b = document.getElementById("gboard"); if (b && v.screen === "geo") b.innerHTML = geoBoardLine(v);
+        const st = document.getElementById("gstat"); if (st) st.textContent = v.screen === "geo" ? v.msg : v.geo.msg;
+        return;
+      }
       if (v.screen === "guess" && !v.done) {
         const cl = document.getElementById("pclues"); if (cl) cl.innerHTML = cluesList(v);
         const at = document.getElementById("pattempt"); if (at) at.innerHTML = attemptLine(v);
         const sub = document.getElementById("sub"); if (sub) { sub.disabled = false; sub.textContent = "Guess ✔"; }
       }
     }
+    const geoBoardLine = (v) => v.stage.startsWith("cap") ? (v.open ? "" : `<div class="muted">${v.tries} ${v.tries === 1 ? "try" : "tries"} left</div>`)
+      : `<div class="geo-got">${v.got.map((g) => `<span>✅ ${esc(g)}</span>`).join("")}${Array.from({ length: Math.max(0, v.need - v.got.length) }, () => "<span class=\"empty\">…</span>").join("")}</div>
+         <div class="strikes">${[0, 1, 2].map((k) => `<span class="${k < v.strikes ? "on" : ""}">✗</span>`).join("")}</div>`;
     const cluesList = (v) => v.clues.map((c, i) => `<div>🔎 <b>${i + 1}.</b> ${esc(c)}</div>`).join("");
     const attemptLine = (v) => v.last ? `<span style="color:#ff9aa8">❌ Not “${esc(v.last)}”. ${v.attemptsLeft} ${v.attemptsLeft === 1 ? "try" : "tries"} left</span>` : `<span class="muted">${v.attemptsLeft} tries. Guess early = more points!</span>`;
 
@@ -1290,6 +1587,20 @@
           <div id="pattempt">${attemptLine(v)}</div>
           <input type="text" id="txt" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" enterkeyhint="send" placeholder="Your guess" value="${esc(draft)}" />
           <button class="primary" id="sub" style="font-size:1.2rem">Guess ✔</button></div>`;
+      }
+      if (v.screen === "geo") {
+        const head = `<div class="muted" style="text-align:center">🌍 Country ${v.gi + 1}/${v.total} · ${esc(v.cont)}</div><h2 class="geo-phone-country">${esc(v.country)}</h2>`;
+        if (v.stage === "capReveal") return `<div class="phone-card">${head}<div class="muted">The capital is</div><div class="answer-big" style="font-size:2rem">🏛️ ${esc(v.answer)}</div>
+          ${v.capBy ? `<div>✅ ${esc(v.capBy)}</div>` : `<div class="muted">Nobody got it</div>`}${v.note ? `<div class="hint">💡 ${esc(v.note)}</div>` : ""}<div class="muted">Next: name the states…</div></div>`;
+        if (v.stage === "listReveal") return `<div class="phone-card">${head}${v.sweep ? "<div>🧹 Clean sweep!</div>" : ""}<div>✅ Named: <b>${v.got.map(esc).join(", ") || "none"}</b></div>
+          ${v.rest.length ? `<div class="hint">Also ${esc(v.what)}: ${v.rest.slice(0, 40).map(esc).join(", ")}${v.rest.length > 40 ? "…" : ""}</div>` : ""}</div>`;
+        const board = `<div id="gboard">${geoBoardLine(v)}</div><div id="gstat" class="geo-msg">${esc(v.msg)}</div>`;
+        if (!v.can) return `<div class="phone-card">${head}<div class="muted">${esc(v.prompt)}</div>
+          <h3>${v.steal ? `🔥 Steal: ${esc(v.turn)}` : `👉 ${esc(v.turn)}'s turn`}</h3>${v.mine || v.steal ? "" : `<div>👀 Get ready: if they miss, you can steal!</div>`}${board}</div>`;
+        return `<div class="phone-card">${head}${v.steal ? `<div class="steal-tag">🔥 STEAL! Your chance${v.open ? " (first right answer wins)" : ""}</div>` : ""}<div><b>${esc(v.prompt)}</b></div>${board}
+          <input type="text" id="txt" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" enterkeyhint="send" placeholder="${v.stage.startsWith("cap") ? "The capital is…" : "One at a time…"}" value="${esc(draft)}" />
+          <button class="primary" id="sub" style="font-size:1.2rem">Send ✔</button>
+          <div class="hint">${v.open ? "" : "Agree as a team first: "}a wrong guess costs ${v.stage.startsWith("cap") ? "a try" : "a strike (3 strikes = turn over)"}.</div></div>`;
       }
       if (v.screen === "result") {
         const PL = ["1st", "2nd", "3rd"];
@@ -1336,6 +1647,7 @@
         const submit = () => {
           const val = txt.value.trim(); if (!val) return;
           window.Sound && Sound.sfx("tap");
+          if (v.screen === "geo") { sendGeo(val); draft = ""; txt.value = ""; txt.focus(); return; } // keep the keyboard up for the next one
           sendAnswer(val); draft = ""; txt.value = "";
           if (v.screen === "spell") { v.done = true; paint(); }
           else { sub.disabled = true; sub.textContent = "Checking…"; setTimeout(() => { sub.disabled = false; sub.textContent = "Guess ✔"; }, 3000); }
@@ -1344,15 +1656,25 @@
         if (!("ontouchstart" in window)) txt.focus();
       }
       $app.querySelectorAll("[data-ctl]").forEach((b) => b.onclick = () => sendCtl(b.dataset.ctl, b.dataset.type));
+      const qg = document.getElementById("qmGeo"), qs = document.getElementById("qmGeoSend");
+      if (qg && qs) {
+        const go = () => { const val = qg.value.trim(); if (!val) return; sendCtl("geoans", document.getElementById("qmWho")?.value || "", val); qg.value = ""; qg.focus(); };
+        qs.onclick = go; qg.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } };
+      }
     }
 
     function qmPanel(v) {
       const quick = `<div class="muted">Quick start a round:</div><div class="row">${Object.entries(GAME_TYPES).map(([k, g]) => `<button data-ctl="quick" data-type="${k}">${g.icon} ${g.name}</button>`).join("")}</div>`;
-      const inGame = v.phase === "question" || v.phase === "reveal";
+      const inGame = v.phase === "question" || v.phase === "reveal" || v.phase === "geo";
+      const geo = v.geo && v.geo.active ? `<div class="muted">👉 ${esc(v.geo.turn)}: type what they say</div>
+          <input type="text" id="qmGeo" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" enterkeyhint="send" placeholder="Their answer" />
+          ${v.geo.who.length ? `<select id="qmWho">${v.geo.who.map((w) => `<option value="${esc(w.pid)}">${esc(w.name)}</option>`).join("")}</select>` : ""}
+          <div class="row"><button class="primary" id="qmGeoSend">✔ Check</button><button data-ctl="geowrong">✗ Wrong</button><button data-ctl="geopass" class="ghost">⏭ Time's up</button></div>
+          <div id="gstat" class="geo-msg">${esc(v.geo.msg)}</div>` : "";
       return `<div class="phone-card"><h2>🎙️ Quizmaster</h2><div class="muted">${inGame ? esc(v.progress || "") : "You control the game. You're not on the scoreboard."}</div></div>
         <div class="qm-panel">
-          ${v.secret ? `<div class="secret">🤫 ${esc(v.secret)}</div>` : ""}
-          ${inGame ? `<div class="row"><button class="primary" data-ctl="next" style="font-size:1.3rem;padding:1em">${v.phase === "question" ? "Reveal answer ▶" : "Next ▶"}</button></div>
+          ${v.secret ? `<div class="secret">🤫 ${esc(v.secret)}</div>` : ""}${geo}
+          ${inGame ? `<div class="row"><button class="${geo ? "" : "primary"}" data-ctl="next" style="font-size:1.3rem;padding:1em">${v.phase === "question" ? "Reveal answer ▶" : geo ? "Skip ⏭" : "Next ▶"}</button></div>
           <div class="row"><button data-ctl="pause" class="${v.paused ? "primary" : ""}" style="font-size:1.15rem;padding:.9em">${v.paused ? "▶ Resume" : "⏸ Pause"}</button></div>
           ${v.marks ? `<div class="muted">📝 Who got it right? (tap in order · again for ✗)</div><div class="mark-grid">${v.marks.map((m) => `<button class="mark ${m.st.startsWith("✓") ? "yes" : m.st ? "no" : ""}" data-ctl="mark" data-type="${esc(m.pid)}">${esc(m.avatar)} ${esc(m.name)} <b>${esc(m.st)}</b></button>`).join("")}</div>` : ""}
           ${v.isSpell && v.phase === "question" ? `<div class="row"><button data-ctl="repeat">🔁 TV: say word again</button></div>` : ""}
